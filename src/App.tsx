@@ -1,3 +1,161 @@
+import { useEffect, useRef } from 'react';
+import { audioManager } from './audio/audioManager';
+import { inputManager } from './game/input/inputManager';
+import { InkRenderer } from './game/render/renderer';
+import { useGameStore } from './store/useGameStore';
+import { SkillWheel } from './ui/controls/SkillWheel';
+import { VirtualJoystick } from './ui/controls/VirtualJoystick';
+import { GameHud } from './ui/hud/GameHud';
+import { CharacterPanel } from './ui/panels/CharacterPanel';
+import { EncounterModal } from './ui/panels/EncounterModal';
+import { InventoryPanel } from './ui/panels/InventoryPanel';
+import { ManualsPanel } from './ui/panels/ManualsPanel';
+import { MapPanel } from './ui/panels/MapPanel';
+import { NpcPanel } from './ui/panels/NpcPanel';
+import { SettingsPanel } from './ui/panels/SettingsPanel';
+import { ModeResultModal } from './ui/screens/ModeResultModal';
+import { TitleScreen } from './ui/screens/TitleScreen';
+
 export default function App() {
-  return <div className="w-full h-full bg-[#161412] text-[#f5eedc]" />;
+  const screen = useGameStore((s) => s.screen);
+  const activePanel = useGameStore((s) => s.activePanel);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<InkRenderer | null>(null);
+
+  // Unlock Web Audio cleanly on first user interaction anywhere (iOS/Android requirement)
+  useEffect(() => {
+    const unlockOnce = () => {
+      audioManager.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+  }, []);
+
+  // Main game loop, keyboard shortcuts, resize, auto-save, and visibility pause
+  useEffect(() => {
+    if (screen !== 'playing') return;
+
+    const renderer = (rendererRef.current ??= new InkRenderer());
+
+    const detachKeys = inputManager.attach({
+      onPotionHp: () => useGameStore.getState().usePotion('hp'),
+      onPotionMp: () => useGameStore.getState().usePotion('mp'),
+      onToggleAuto: () => useGameStore.getState().toggleAutoCombat(),
+      onTogglePanel: (p) => useGameStore.getState().togglePanel(p),
+      onInteract: () => useGameStore.getState().interactNearby(),
+    });
+
+    const handleResize = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      renderer.resize(w, h, dpr);
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+
+    const onVisibility = () => {
+      const hidden = document.hidden;
+      audioManager.setPaused(hidden);
+      const sim = useGameStore.getState().sim;
+      if (sim && hidden) sim.state.paused = true;
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // Auto-save every 10 seconds
+    const saveTimer = setInterval(() => {
+      useGameStore.getState().saveNow(true);
+    }, 10000);
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let hudAccum = 0;
+
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const store = useGameStore.getState();
+      const sim = store.sim;
+      const canvas = canvasRef.current;
+
+      if (sim && canvas) {
+        const input = inputManager.sample();
+        const events = sim.step(dt, input);
+        renderer.ingestEvents(events, store.locale);
+
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          renderer.render(ctx, sim.state, dt, store.locale);
+        }
+
+        hudAccum += dt;
+        if (events.length > 0 || hudAccum >= 0.066) {
+          hudAccum = 0;
+          store.syncHud(events);
+        }
+      }
+
+      rafId = requestAnimationFrame(frame);
+    };
+    rafId = requestAnimationFrame(frame);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearInterval(saveTimer);
+      detachKeys();
+      window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [screen]);
+
+  if (screen === 'title') {
+    return <TitleScreen />;
+  }
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    // Allow desktop mouse click-to-move / NPC click on canvas
+    if (e.pointerType !== 'mouse') return;
+    audioManager.unlock();
+    const sim = useGameStore.getState().sim;
+    if (!sim) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const zoom = rect.width < 640 ? 0.82 : 1.0;
+    const worldX = sim.state.cameraX + (e.clientX - rect.left - rect.width * 0.5) / zoom;
+    const worldY = sim.state.cameraY + (e.clientY - rect.top - rect.height * 0.5) / zoom;
+    inputManager.setClickTarget(worldX, worldY);
+  };
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#161412]">
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handleCanvasPointerDown}
+        className="block w-full h-full touch-none"
+      />
+      <GameHud />
+      <VirtualJoystick />
+      <SkillWheel />
+
+      {activePanel === 'inventory' && <InventoryPanel />}
+      {activePanel === 'character' && <CharacterPanel />}
+      {activePanel === 'manuals' && <ManualsPanel />}
+      {activePanel === 'map' && <MapPanel />}
+      {activePanel === 'settings' && <SettingsPanel />}
+
+      <NpcPanel />
+      <EncounterModal />
+      <ModeResultModal />
+    </div>
+  );
 }
