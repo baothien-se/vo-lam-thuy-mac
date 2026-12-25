@@ -1,4 +1,5 @@
 import { SECTS } from '../../data/sects';
+import { BOSS_BANTERS } from '../../data/story';
 import type { EnemyEntity, GameEvent, MapDef, WorldState } from '../types';
 import { applyEnemyHitToPlayer, dist, isPointInTelegraph, nextUid } from './combat';
 import { executePlayerDash, executePlayerSkill } from './skills';
@@ -37,16 +38,35 @@ export function updateEnemyAI(
 ): void {
   if (enemy.hp <= 0) return;
 
-  // Phase 2 transition for Hoa Son Boss (Độc Cô Kiếm Ma)
-  if (enemy.tier === 'boss' && enemy.phase === 1 && enemy.phase2Element && enemy.hp <= enemy.maxHp * 0.5) {
+  // Phase 2 transition & Mid-Battle Banter for ALL Chapter Bosses at <=50% HP!
+  if (enemy.tier === 'boss' && enemy.phase === 1 && enemy.hp <= enemy.maxHp * 0.5) {
     enemy.phase = 2;
-    enemy.element = enemy.phase2Element;
-    enemy.atk = Math.round(enemy.atk * 1.18);
-    enemy.speed = Math.round(enemy.speed * 1.12);
-    world.shakeTimer = Math.max(world.shakeTimer, 0.3);
-    world.shakeIntensity = Math.max(world.shakeIntensity, 10);
+    if (enemy.phase2Element) {
+      enemy.element = enemy.phase2Element;
+    }
+    enemy.atk = Math.round(enemy.atk * 1.15);
+    enemy.speed = Math.round(enemy.speed * 1.1);
+    world.shakeTimer = Math.max(world.shakeTimer, 0.28);
+    world.shakeIntensity = Math.max(world.shakeIntensity, 9);
     events.push({ type: 'boss_spawn', nameKey: enemy.nameKey, x: enemy.x, y: enemy.y });
+    const banter = BOSS_BANTERS[enemy.templateId];
+    if (banter && !enemy.phaseBanterTriggered) {
+      enemy.phaseBanterTriggered = true;
+      events.push({
+        type: 'banter',
+        speakerKey: banter.speakerKey,
+        portrait: banter.portrait,
+        textKey: banter.phase2Key,
+        tone: 'boss',
+      });
+    }
   }
+
+  if (enemy.attackAnimTimer && enemy.attackAnimTimer > 0) {
+    enemy.attackAnimTimer = Math.max(0, enemy.attackAnimTimer - dt);
+  }
+  enemy.vx = 0;
+  enemy.vy = 0;
 
   // Update lifetime (e.g., summoned companion)
   if (enemy.lifetime !== undefined) {
@@ -195,16 +215,21 @@ export function updateEnemyAI(
   // Movement & Basic Attack
   if (bestDist > enemy.attackRange * 0.9) {
     const spd = enemy.speed * slowFactor;
+    const vx = Math.cos(angle) * spd;
+    const vy = Math.sin(angle) * spd;
     const nextPos = resolveObstacleCollision(
-      enemy.x + Math.cos(angle) * spd * dt,
-      enemy.y + Math.sin(angle) * spd * dt,
+      enemy.x + vx * dt,
+      enemy.y + vy * dt,
       enemy.radius,
       map
     );
+    enemy.vx = (nextPos.x - enemy.x) / Math.max(0.001, dt);
+    enemy.vy = (nextPos.y - enemy.y) / Math.max(0.001, dt);
     enemy.x = nextPos.x;
     enemy.y = nextPos.y;
   } else if (enemy.attackCooldown <= 0 && targetUnit) {
     enemy.attackCooldown = enemy.tier === 'loi_dai_master' ? 1.05 : 1.35;
+    enemy.attackAnimTimer = 0.28;
     if (enemy.attackRange > 110) {
       world.projectiles.push({
         uid: nextUid('ep'),

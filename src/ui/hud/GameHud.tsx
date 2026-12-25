@@ -1,5 +1,6 @@
 import {
   Backpack,
+  BookMarked,
   BookOpen,
   Castle,
   Compass,
@@ -25,6 +26,7 @@ export function GameHud() {
   const locale = useGameStore((s) => s.locale);
   const audioSettings = useGameStore((s) => s.audioSettings);
   const toasts = useGameStore((s) => s.toasts);
+  const activeBanter = useGameStore((s) => s.activeBanter);
   const togglePanel = useGameStore((s) => s.togglePanel);
   const updateAudio = useGameStore((s) => s.updateAudio);
   const claimQuest = useGameStore((s) => s.claimQuest);
@@ -96,6 +98,7 @@ export function GameHud() {
             <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-amber-100/90 mt-1">
               <span>🪙{hud.silver}</span>
               <span>💎{hud.knb}</span>
+              <span>🏮{hud.thongBao}</span>
               <span>☯{hud.chanKhi}</span>
             </div>
           </div>
@@ -244,6 +247,14 @@ export function GameHud() {
             </button>
             <button
               type="button"
+              onClick={() => togglePanel('story')}
+              className="ink-paper-card p-1.5 sm:p-2 rounded-lg text-rose-300 hover:border-amber-300 cursor-pointer"
+              title={`${t(locale, 'menu.story')} [O]`}
+            >
+              <BookMarked className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => togglePanel('map')}
               className="ink-paper-card p-1.5 sm:p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
               title={`${t(locale, 'menu.map')} [M]`}
@@ -367,8 +378,37 @@ export function GameHud() {
         </div>
       </div>
 
+      {/* Live In-Battle Boss & Ally Banter Banner */}
+      {activeBanter && (
+        <div className="fixed left-1/2 -translate-x-1/2 top-24 sm:top-28 z-20 w-[90vw] max-w-md pointer-events-none">
+          <div
+            className={`ink-scroll-panel rounded-2xl px-3 py-2 flex items-center gap-2.5 border-2 shadow-xl ${
+              activeBanter.tone === 'ally' ? 'border-sky-400/80' : 'border-amber-400/80'
+            }`}
+          >
+            <img
+              src={resolveAssetUrl(activeBanter.portrait)}
+              alt={t(locale, activeBanter.speakerKey)}
+              className="w-12 h-12 rounded-xl object-contain bg-stone-950 border border-amber-400/50 shrink-0"
+            />
+            <div className="min-w-0">
+              <div
+                className={`text-[11px] font-bold ${
+                  activeBanter.tone === 'ally' ? 'text-sky-300' : 'text-amber-300'
+                }`}
+              >
+                {t(locale, activeBanter.speakerKey)}
+              </div>
+              <p className="text-xs text-amber-50 leading-snug">
+                “{t(locale, activeBanter.textKey)}”
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Floating Toasts */}
-      <div className="fixed left-1/2 -translate-x-1/2 top-24 sm:top-28 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
+      <div className="fixed left-1/2 -translate-x-1/2 top-40 sm:top-44 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
         {toasts.map((toast) => (
           <div
             key={toast.id}

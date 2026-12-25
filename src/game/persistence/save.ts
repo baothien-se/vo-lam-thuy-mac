@@ -1,14 +1,25 @@
+import { createEmptyDungeonClears } from '../../data/dungeons';
 import { MAPS } from '../../data/maps';
 import { MERIDIANS } from '../../data/progression';
 import { SECTS } from '../../data/sects';
-import type { AudioSettings, Locale, MeridianId, MountId, PlayerState, SaveData, SectId } from '../types';
+import type {
+  AudioSettings,
+  Locale,
+  MeridianId,
+  MountId,
+  PlayerState,
+  SaveData,
+  SectId,
+  SideQuestId,
+  SideQuestProgress,
+} from '../types';
 import { GENERATED_BY_MAP } from '../sim/elements';
 import { generateEquipment, generateGem } from '../sim/loot';
 import { computeDerivedStats } from '../sim/stats';
 
 export const SAVE_KEY = 'volam_thuymac_save_v1';
 export const BACKUP_CORRUPT_KEY = 'volam_thuymac_save_corrupt_backup';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   master: 0.78,
@@ -45,6 +56,12 @@ export function createInitialPlayer(name: string, sect: SectId): PlayerState {
     hoa_phung: 1,
   };
 
+  const sideQuests: Record<SideQuestId, SideQuestProgress> = {
+    sq_luc_thanh_y: { accepted: false, progress: 0, completed: false },
+    sq_tho_ren: { accepted: false, progress: 0, completed: false },
+    sq_to_ngung_suong: { accepted: false, progress: 0, completed: false },
+  };
+
   const player: PlayerState = {
     name: name.trim() || 'Lệnh Hồ Phong',
     sect,
@@ -57,13 +74,15 @@ export function createInitialPlayer(name: string, sect: SectId): PlayerState {
     x: MAPS.ba_lang.spawnX,
     y: MAPS.ba_lang.spawnY,
     facing: 0,
-    silver: 360,
-    knb: 40,
+    silver: 420,
+    knb: 45,
+    thongBao: 20,
     huyenTinh: 5,
     huyenTinhTiers: [5, 1, 0, 0, 0],
     tayLuyenDa: 3,
     maThao: 4,
-    dungeonKeys: 3,
+    dungeonKeys: 4,
+    dungeonPity: 0,
     chanKhi: 80,
     hpPotions: 6,
     mpPotions: 6,
@@ -105,9 +124,15 @@ export function createInitialPlayer(name: string, sect: SectId): PlayerState {
     questProgress: 0,
     repeatableQuestCount: 0,
     seenCutscenes: [],
+    storyFlags: [],
+    lucThanhYBond: 15,
+    loreShards: [],
+    unlockedEndings: [],
+    activeEnding: null,
+    sideQuests,
     loiDaiHighestTier: 0,
     tongKimBestMerit: 0,
-    dungeonClears: { bach_ho: 0, tieu_dao: 0, tang_kiem: 0 },
+    dungeonClears: createEmptyDungeonClears(),
     statsTracked: {
       kills: 0,
       reactions: 0,
@@ -190,22 +215,30 @@ export function validateAndMigrateSave(
       expToNext: expForLevel(Math.min(60, Math.max(1, Math.floor(p.level)))),
       silver: Math.max(0, Math.floor(Number(p.silver ?? base.silver))),
       knb: Math.max(0, Math.floor(Number(p.knb ?? base.knb))),
+      thongBao: Math.max(0, Math.floor(Number(p.thongBao ?? base.thongBao))),
       huyenTinh: tiers[0],
       huyenTinhTiers: tiers,
       tayLuyenDa: Math.max(0, Math.floor(Number(p.tayLuyenDa ?? base.tayLuyenDa))),
       maThao: Math.max(0, Math.floor(Number(p.maThao ?? base.maThao))),
       dungeonKeys: Math.max(0, Math.floor(Number(p.dungeonKeys ?? base.dungeonKeys))),
+      dungeonPity: Math.max(0, Math.min(5, Math.floor(Number(p.dungeonPity ?? 0)))),
       chanKhi: Math.max(0, Math.floor(Number(p.chanKhi ?? base.chanKhi))),
       alignment: Math.max(-100, Math.min(100, Number(p.alignment ?? 0))),
       meridians: { ...base.meridians, ...(p.meridians ?? {}) },
       potential: { ...base.potential, ...(p.potential ?? {}) },
       mountRanks: { ...base.mountRanks, ...(p.mountRanks ?? {}) },
-      dungeonClears: { ...base.dungeonClears, ...(p.dungeonClears ?? {}) },
+      dungeonClears: { ...createEmptyDungeonClears(), ...(p.dungeonClears ?? {}) },
       equipment,
       inventory,
       gems: Array.isArray(p.gems) ? p.gems : base.gems,
       unlockedMounts: Array.isArray(p.unlockedMounts) ? p.unlockedMounts : base.unlockedMounts,
       seenCutscenes: Array.isArray(p.seenCutscenes) ? p.seenCutscenes : [],
+      storyFlags: Array.isArray(p.storyFlags) ? p.storyFlags : [],
+      lucThanhYBond: Math.max(0, Math.min(100, Math.floor(Number(p.lucThanhYBond ?? base.lucThanhYBond)))),
+      loreShards: Array.isArray(p.loreShards) ? p.loreShards : [],
+      unlockedEndings: Array.isArray(p.unlockedEndings) ? p.unlockedEndings : [],
+      activeEnding: p.activeEnding ?? null,
+      sideQuests: { ...base.sideQuests, ...(p.sideQuests ?? {}) },
       unlockedManuals: Array.isArray(p.unlockedManuals) ? p.unlockedManuals : [],
       equippedManuals:
         Array.isArray(p.equippedManuals) && p.equippedManuals.length === 2

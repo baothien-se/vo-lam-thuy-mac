@@ -11,13 +11,16 @@ import {
 } from '../game/persistence/save';
 import { WorldSimulation } from '../game/sim/engine';
 import type {
+  ActiveBanter,
   AudioSettings,
   DungeonDifficulty,
   DungeonId,
   GameEvent,
   GemKind,
   HudSnapshot,
+  ListingTier,
   Locale,
+  LoreShardId,
   ManualId,
   MapId,
   MeridianId,
@@ -26,6 +29,7 @@ import type {
   Rarity,
   SaveData,
   SectId,
+  SideQuestId,
 } from '../game/types';
 import { loadSavedLocale, saveLocale, t } from '../i18n';
 
@@ -37,6 +41,7 @@ export type PanelId =
   | 'dungeon'
   | 'mounts'
   | 'market'
+  | 'story'
   | 'settings'
   | null;
 
@@ -57,6 +62,7 @@ interface GameStoreState {
   activeNpc: NpcRole | null;
   activeEncounterId: string | null;
   activeCutsceneId: string | null;
+  activeBanter: ActiveBanter | null;
   modeResult: 'tong_kim' | 'loi_dai' | 'dungeon' | null;
   toasts: ToastItem[];
   version: number;
@@ -71,7 +77,12 @@ interface GameStoreState {
   setPanel: (panel: PanelId) => void;
   togglePanel: (panel: Exclude<PanelId, null>) => void;
   openNpc: (role: NpcRole | null) => void;
+  openCutscene: (cutsceneId: string) => void;
   closeCutscene: () => void;
+  unlockLoreShard: (shardId: LoreShardId) => void;
+  chooseStoryOption: (cutsceneId: string, choiceId: string) => boolean;
+  acceptSideQuest: (id: SideQuestId) => void;
+  claimSideQuest: (id: SideQuestId) => void;
   interactNearby: () => void;
   startQuestAutoPath: () => void;
   toggleAutoCombat: () => void;
@@ -96,8 +107,11 @@ interface GameStoreState {
   salvageLow: (maxRarity?: Rarity) => void;
   refreshMarket: (paid: boolean) => void;
   buyMarketListing: (id: string) => void;
-  listItemOnMarket: (itemId: string) => void;
+  listItemOnMarket: (itemId: string, tier?: ListingTier) => void;
+  cancelMarketListing: (listingId: string) => void;
   claimMarketSale: (listingId: string) => void;
+  exchangeCurrency: (mode: 'silver_to_knb' | 'knb_to_silver', batches: number) => void;
+  exchangeThongBao: (offer: 'keys' | 'gem2' | 'tay_luyen') => void;
   allocatePotential: (stat: 'sucManh' | 'thanPhap' | 'sinhKhi' | 'noiCong' | 'auto') => void;
   upgradeMeridian: (id: MeridianId) => void;
   equipManual: (slot: 0 | 1, id: ManualId | null) => void;
@@ -114,6 +128,7 @@ interface GameStoreState {
 }
 
 let toastSeq = 1;
+let banterSeq = 1;
 
 function resolveThemeForSim(sim: WorldSimulation): void {
   const map = MAPS[sim.state.mapId];
@@ -146,6 +161,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeNpc: null,
   activeEncounterId: null,
   activeCutsceneId: null,
+  activeBanter: null,
   modeResult: null,
   toasts: [],
   version: 0,
@@ -266,6 +282,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         } else if (ev.type === 'cutscene_open') {
           audioManager.playUiScroll();
           set({ activeCutsceneId: ev.cutsceneId });
+        } else if (ev.type === 'banter') {
+          const bid = banterSeq++;
+          set({
+            activeBanter: {
+              id: bid,
+              speakerKey: ev.speakerKey,
+              portrait: ev.portrait,
+              textKey: ev.textKey,
+              tone: ev.tone ?? 'boss',
+            },
+          });
+          setTimeout(() => {
+            set((s) => (s.activeBanter?.id === bid ? { activeBanter: null } : {}));
+          }, 5200);
         } else if (ev.type === 'npc_open') {
           audioManager.playUiScroll();
           set({ activeNpc: ev.role, activePanel: null });
@@ -315,11 +345,65 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
   },
 
+  openCutscene: (cutsceneId) => {
+    audioManager.playUiScroll();
+    set({ activeCutsceneId: cutsceneId, activePanel: null, activeNpc: null });
+    const sim = get().sim;
+    if (sim) sim.state.paused = true;
+  },
+
   closeCutscene: () => {
     audioManager.playUiClick();
     set({ activeCutsceneId: null });
     const sim = get().sim;
     if (sim) sim.state.paused = false;
+  },
+
+  unlockLoreShard: (shardId) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.unlockLoreShard(shardId, events)) {
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  chooseStoryOption: (cutsceneId, choiceId) => {
+    const sim = get().sim;
+    if (!sim) return false;
+    const events: GameEvent[] = [];
+    const ok = sim.resolveStoryChoice(cutsceneId, choiceId, events);
+    if (ok) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+    return ok;
+  },
+
+  acceptSideQuest: (id) => {
+    const sim = get().sim;
+    if (!sim) return;
+    if (sim.acceptSideQuest(id)) {
+      audioManager.playUiScroll();
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+  },
+
+  claimSideQuest: (id) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.claimSideQuest(id, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
   },
 
   interactNearby: () => {
@@ -428,10 +512,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const sim = get().sim;
     if (!sim) return;
     audioManager.playUiScroll();
-    sim.startTongKim();
+    const events: GameEvent[] = [];
+    sim.startTongKim(events);
     resolveThemeForSim(sim);
     set({ activePanel: null, activeNpc: null, modeResult: null, hud: sim.getHudSnapshot(), version: get().version + 1 });
     sim.state.paused = false;
+    get().syncHud(events);
   },
 
   enterLoiDai: (tier) => {
@@ -596,11 +682,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     get().syncHud(events);
   },
 
-  listItemOnMarket: (itemId) => {
+  listItemOnMarket: (itemId, tier = 'standard') => {
     const sim = get().sim;
     if (!sim) return;
     const events: GameEvent[] = [];
-    if (sim.listItemOnMarket(itemId, events)) {
+    if (sim.listItemOnMarket(itemId, tier, events)) {
+      audioManager.playUiClick();
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  cancelMarketListing: (listingId) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.cancelMarketListing(listingId, events)) {
       audioManager.playUiClick();
       set({ version: get().version + 1 });
       get().saveNow(true);
@@ -613,6 +711,30 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!sim) return;
     const events: GameEvent[] = [];
     if (sim.claimMarketSale(listingId, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  exchangeCurrency: (mode, batches) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.exchangeCurrency(mode, batches, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  exchangeThongBao: (offer) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.exchangeThongBao(offer, events)) {
       audioManager.playEnhance(true);
       set({ version: get().version + 1 });
       get().saveNow(true);

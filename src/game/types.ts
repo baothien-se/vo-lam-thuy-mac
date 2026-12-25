@@ -40,8 +40,79 @@ export type MapId =
   | 'loi_dai'
   | 'dungeon';
 
-export type DungeonId = 'bach_ho' | 'tieu_dao' | 'tang_kiem';
+export type DungeonId =
+  | 'truc_lam_me_tran'
+  | 'bach_ho'
+  | 'thiet_chuong_mat_quat'
+  | 'co_kiem_trung'
+  | 'tieu_dao'
+  | 'han_bang_dia_cung'
+  | 'tang_kiem'
+  | 'cuu_trong_ma_thap';
 export type DungeonDifficulty = 'normal' | 'hard' | 'hell';
+export type DungeonRank = 'S' | 'A' | 'B';
+export type DungeonMechanicId =
+  | 'poison_mist'
+  | 'treasure_warden'
+  | 'armor_break'
+  | 'sword_rain'
+  | 'survival_rush'
+  | 'frost_altar'
+  | 'dual_swordmasters'
+  | 'elemental_shift';
+
+export type StoryFlagId =
+  | 'trusted_luc_thanh_y'
+  | 'doubted_luc_thanh_y'
+  | 'spared_loi_chan_thien'
+  | 'executed_loi_chan_thien'
+  | 'shared_truth_with_luc'
+  | 'hid_truth_from_luc'
+  | 'exposed_traitor';
+
+export type LoreShardId =
+  | 'shard_ba_lang'
+  | 'shard_thanh_thanh'
+  | 'shard_kiem_cac'
+  | 'shard_truong_bach'
+  | 'shard_hoa_son';
+
+export type EndingId = 'hiep_gia' | 'huyet_kiem' | 'tieu_dao';
+
+export type SideQuestId = 'sq_luc_thanh_y' | 'sq_tho_ren' | 'sq_to_ngung_suong';
+
+export interface SideQuestProgress {
+  accepted: boolean;
+  progress: number;
+  completed: boolean;
+}
+
+export interface SideQuestDef {
+  id: SideQuestId;
+  characterKey: string;
+  portrait: string;
+  titleKey: string;
+  descKey: string;
+  guideKey: string;
+  type: 'kill' | 'enhance' | 'dungeon' | 'boss';
+  targetMap?: MapId;
+  targetCount: number;
+  rewardSilver: number;
+  rewardKnb: number;
+  rewardThongBao: number;
+  rewardBond: number;
+  rewardMaThao?: number;
+  rewardTayLuyen?: number;
+  rewardShard?: LoreShardId;
+}
+
+export interface ActiveBanter {
+  id: number;
+  speakerKey: string;
+  portrait: string;
+  textKey: string;
+  tone: 'boss' | 'ally' | 'story';
+}
 
 export type MountId = 'bach_long' | 'xich_tho' | 'o_van' | 'ky_lan' | 'hoa_phung';
 
@@ -124,10 +195,24 @@ export interface MountDef {
   unlockPriceKnb?: number;
 }
 
+export interface DungeonDropOdds {
+  fine: number;
+  rare: number;
+  epic: number;
+  legendary: number;
+}
+
 export interface DungeonDef {
   id: DungeonId;
+  mapId: 'thanh_thanh' | 'kiem_cac' | 'truong_bach' | 'hoa_son';
   nameKey: string;
   descKey: string;
+  mechanic: DungeonMechanicId;
+  mechanicNameKey: string;
+  mechanicDescKey: string;
+  focusTagKey: string;
+  dropBias: 'gem_mathao' | 'tinh_silver' | 'weapon' | 'tayluyen_manual' | 'knb_gem' | 'armor_tinh' | 'legendary_weapon' | 'mythic_all';
+  baseOdds: DungeonDropOdds;
   minLevel: number;
   floors: number;
   timeLimitSec: number;
@@ -143,11 +228,16 @@ export interface DungeonState {
   floor: number;
   maxFloors: number;
   timeRemaining: number;
+  timeLimit: number;
+  mechanicTimer: number;
   finished: boolean;
   victory: boolean;
+  rank?: DungeonRank;
+  pityTriggered?: boolean;
   rewards?: {
     silver: number;
     knb: number;
+    thongBao: number;
     tinhTier: number;
     tinhCount: number;
     chanKhi: number;
@@ -156,13 +246,19 @@ export interface DungeonState {
     exp: number;
     gem?: GemItem;
     item?: ItemInstance;
+    bonusItem?: ItemInstance;
   };
 }
+
+export type MarketCurrency = 'silver' | 'knb' | 'thong_bao';
+export type MarketCategory = 'all' | 'equip' | 'gem' | 'material' | 'rare';
+export type ListingTier = 'fast' | 'standard' | 'auction';
 
 export interface MarketListing {
   id: string;
   kind: 'item' | 'gem' | 'tinh' | 'ma_thao' | 'tay_luyen' | 'dungeon_key' | 'boss_token';
-  currency: 'silver' | 'knb';
+  category: Exclude<MarketCategory, 'all'>;
+  currency: MarketCurrency;
   price: number;
   isBargain: boolean;
   item?: ItemInstance;
@@ -177,6 +273,7 @@ export interface PlayerListing {
   item: ItemInstance;
   askPrice: number;
   currency: 'silver' | 'knb';
+  tier: ListingTier;
   remainingSec: number;
   sold: boolean;
 }
@@ -185,18 +282,43 @@ export interface MarketState {
   listings: MarketListing[];
   playerListings: PlayerListing[];
   refreshCooldown: number;
+  exchangeRateSilverPer10Knb: number;
+  exchangeTrend: 'up' | 'down' | 'flat';
+}
+
+export interface StoryChoiceDef {
+  id: string;
+  labelKey: string;
+  hintKey: string;
+  flag?: StoryFlagId;
+  alignmentDelta?: number;
+  bondDelta?: number;
+  grantShard?: LoreShardId;
+  rewardSilver?: number;
+  rewardKnb?: number;
+  rewardThongBao?: number;
+  responseLineIndex?: number;
+  triggerEnding?: EndingId;
 }
 
 export interface CutsceneLine {
   speakerKey: string;
+  roleKey?: string;
   portrait: string;
+  side?: 'left' | 'right';
+  leftPortrait?: string;
+  rightPortrait?: string;
   textKey: string;
+  grantShard?: LoreShardId;
+  choices?: StoryChoiceDef[];
+  nextIndex?: number; // explicit jump after reading a branch response (or -1 to close)
 }
 
 export interface StoryCutsceneDef {
   id: string;
   chapter: number;
   titleKey: string;
+  backdrop: string;
   lines: CutsceneLine[];
 }
 
@@ -458,11 +580,13 @@ export interface PlayerState {
   facing: number;
   silver: number;
   knb: number; // Kim Nguyên Bảo
+  thongBao: number; // Giang Hồ Thông Bảo (Dungeon & Story Prestige Coin)
   huyenTinh: number; // legacy T1 alias (always synced with huyenTinhTiers[0])
   huyenTinhTiers: [number, number, number, number, number]; // Lv1..Lv5 Huyền Tinh
   tayLuyenDa: number;
   maThao: number;
   dungeonKeys: number;
+  dungeonPity: number; // 0..5 Guaranteed Hoàng Kim pity counter
   chanKhi: number;
   hpPotions: number;
   mpPotions: number;
@@ -501,6 +625,12 @@ export interface PlayerState {
   questProgress: number;
   repeatableQuestCount: number;
   seenCutscenes: string[];
+  storyFlags: StoryFlagId[];
+  lucThanhYBond: number; // 0..100
+  loreShards: LoreShardId[];
+  unlockedEndings: EndingId[];
+  activeEnding: EndingId | null;
+  sideQuests: Record<SideQuestId, SideQuestProgress>;
   loiDaiHighestTier: number;
   tongKimBestMerit: number;
   dungeonClears: Record<DungeonId, number>;
@@ -562,6 +692,8 @@ export interface EnemyEntity {
   statuses: StatusEffect[];
   telegraph: TelegraphState | null;
   hitFlash: number;
+  attackAnimTimer?: number;
+  phaseBanterTriggered?: boolean;
   lifetime?: number;
   expReward: number;
   silverReward: number;
@@ -665,13 +797,27 @@ export type GameEvent =
   | { type: 'toast'; key: string; params?: Record<string, string | number>; tone?: 'info' | 'gold' | 'danger' | 'success' }
   | { type: 'encounter_open'; encounterId: string }
   | { type: 'cutscene_open'; cutsceneId: string }
+  | { type: 'banter'; speakerKey: string; portrait: string; textKey: string; tone?: 'boss' | 'ally' | 'story' }
   | { type: 'npc_open'; role: NpcRole }
   | { type: 'panel_open'; panel: 'dungeon' }
   | { type: 'player_death' }
   | { type: 'mode_finish'; mode: 'tong_kim' | 'loi_dai' | 'dungeon' };
 
+export interface PlayerMotionState {
+  vx: number;
+  vy: number;
+  speedRatio: number; // 0..1
+  walkCycle: number;
+  attackAnimTimer: number;
+  attackAnimDuration: number;
+  attackAnimSlot: SkillSlot;
+  attackAnimAngle: number;
+  dustTimer: number;
+}
+
 export interface WorldState {
   player: PlayerState;
+  playerMotion: PlayerMotionState;
   derived: DerivedStats;
   mapId: MapId;
   time: number;
@@ -739,10 +885,16 @@ export interface HudSnapshot {
   shield: number;
   silver: number;
   knb: number;
+  thongBao: number;
   huyenTinh: number;
   chanKhi: number;
   maThao: number;
   dungeonKeys: number;
+  dungeonPity: number;
+  lucThanhYBond: number;
+  loreShardCount: number;
+  unlockedEndings: EndingId[];
+  activeEnding: EndingId | null;
   hpPotions: number;
   mpPotions: number;
   bossTokens: number;

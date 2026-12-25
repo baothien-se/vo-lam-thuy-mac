@@ -14,6 +14,17 @@ function makeTestWorld(sect: 'cai_bang' | 'thieu_lam' | 'vo_dang' = 'cai_bang'):
   player.mp = derived.maxMp;
   return {
     player,
+    playerMotion: {
+      vx: 0,
+      vy: 0,
+      speedRatio: 0,
+      walkCycle: 0,
+      attackAnimTimer: 0,
+      attackAnimDuration: 0.28,
+      attackAnimSlot: 'basic',
+      attackAnimAngle: 0,
+      dustTimer: 0,
+    },
     derived,
     mapId: 'thanh_thanh',
     time: 0,
@@ -52,8 +63,25 @@ function makeTestWorld(sect: 'cai_bang' | 'thieu_lam' | 'vo_dang' = 'cai_bang'):
       finished: false,
     },
     loiDai: { active: false, tier: 1, finished: false, victory: false },
-    dungeon: { active: false, dungeonId: 'bach_ho', difficulty: 'normal', floor: 1, maxFloors: 3, timeRemaining: 210, finished: false, victory: false },
-    market: { listings: [], playerListings: [], refreshCooldown: 0 },
+    dungeon: {
+      active: false,
+      dungeonId: 'bach_ho',
+      difficulty: 'normal',
+      floor: 1,
+      maxFloors: 3,
+      timeRemaining: 210,
+      timeLimit: 210,
+      mechanicTimer: 5,
+      finished: false,
+      victory: false,
+    },
+    market: {
+      listings: [],
+      playerListings: [],
+      refreshCooldown: 0,
+      exchangeRateSilverPer10Knb: 100,
+      exchangeTrend: 'flat',
+    },
     paused: false,
   };
 }

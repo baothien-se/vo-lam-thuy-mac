@@ -6,7 +6,9 @@ export interface HotkeyCallbacks {
   onToggleAuto: () => void;
   onToggleMount: () => void;
   onAutoPathQuest: () => void;
-  onTogglePanel: (panel: 'inventory' | 'character' | 'manuals' | 'map' | 'settings' | 'mounts' | 'market' | 'dungeon') => void;
+  onTogglePanel: (
+    panel: 'inventory' | 'character' | 'manuals' | 'map' | 'settings' | 'mounts' | 'market' | 'dungeon' | 'story'
+  ) => void;
   onEscape: () => void;
   onInteract: () => void;
 }
@@ -53,6 +55,7 @@ export class InputManager {
       else if (code === 'KeyP') this.callbacks?.onTogglePanel('dungeon');
       else if (code === 'KeyH') this.callbacks?.onTogglePanel('mounts');
       else if (code === 'KeyN') this.callbacks?.onTogglePanel('market');
+      else if (code === 'KeyO') this.callbacks?.onTogglePanel('story');
       else if (code === 'Escape') this.callbacks?.onEscape();
     };
 

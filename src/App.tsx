@@ -17,6 +17,7 @@ import { MountPanel } from './ui/panels/MountPanel';
 import { NpcPanel } from './ui/panels/NpcPanel';
 import { SettingsPanel } from './ui/panels/SettingsPanel';
 import { StoryCutsceneModal } from './ui/panels/StoryCutsceneModal';
+import { StoryJournalPanel } from './ui/panels/StoryJournalPanel';
 import { ModeResultModal } from './ui/screens/ModeResultModal';
 import { TitleScreen } from './ui/screens/TitleScreen';
 
@@ -163,6 +164,7 @@ export default function App() {
       {activePanel === 'dungeon' && <DungeonPanel />}
       {activePanel === 'mounts' && <MountPanel />}
       {activePanel === 'market' && <MarketPanel />}
+      {activePanel === 'story' && <StoryJournalPanel />}
       {activePanel === 'settings' && <SettingsPanel />}
 
       <NpcPanel />

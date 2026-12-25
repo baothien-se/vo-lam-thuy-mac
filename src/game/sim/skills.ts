@@ -107,6 +107,13 @@ export function executePlayerSkill(
   p.mp = Math.max(0, p.mp - skill.mpCost);
   p.facing = aimAngle;
 
+  // Trigger fluid weapon & hero attack animation
+  const animDur = slot === 'ult' ? 0.52 : slot === 's2' ? 0.42 : slot === 's1' ? 0.36 : 0.26;
+  world.playerMotion.attackAnimDuration = animDur;
+  world.playerMotion.attackAnimTimer = animDur;
+  world.playerMotion.attackAnimSlot = slot;
+  world.playerMotion.attackAnimAngle = aimAngle;
+
   const cdScale = slot === 'basic' ? 1 / world.derived.attackSpeed : 1 - world.derived.cdReduction;
   p.cooldowns[slot] = Math.max(0.18, skill.cooldown * cdScale);
 

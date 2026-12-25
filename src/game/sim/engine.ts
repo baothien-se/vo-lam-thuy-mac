@@ -1,18 +1,24 @@
-import { DUNGEON_DIFF_MULT, DUNGEONS } from '../../data/dungeons';
+import { DUNGEON_DIFF_MULT, DUNGEONS, getDungeonDropOdds } from '../../data/dungeons';
 import { MANUALS } from '../../data/manuals';
 import { ENEMY_TEMPLATES, LOI_DAI_TIERS, MAPS } from '../../data/maps';
 import { MOUNTS } from '../../data/mounts';
 import { ENCOUNTERS, MERIDIANS, SHOP_ITEMS } from '../../data/progression';
 import { SECTS } from '../../data/sects';
+import { BOSS_BANTERS, POST_BOSS_CUTSCENE, SIDE_QUESTS, STORY_CUTSCENES } from '../../data/story';
 import type {
   DungeonDifficulty,
   DungeonId,
+  DungeonRank,
+  Element,
   EnemyEntity,
   EnemyTemplate,
+  EquipSlot,
   GameEvent,
   GemKind,
   HudSnapshot,
   InputState,
+  ListingTier,
+  LoreShardId,
   ManualId,
   MapId,
   MeridianId,
@@ -20,6 +26,7 @@ import type {
   PlayerState,
   Rarity,
   SectId,
+  SideQuestId,
   SkillSlot,
   WorldState,
 } from '../types';
@@ -35,7 +42,12 @@ import {
   salvageItems,
   type EnhanceResult,
 } from './loot';
-import { createInitialMarket, estimatePlayerSalePrice, generateMarketListings } from './market';
+import {
+  createInitialMarket,
+  estimatePlayerSalePrice,
+  generateMarketListings,
+  rollNextExchangeRate,
+} from './market';
 import {
   advanceQuestProgress,
   claimActiveQuestReward,
@@ -56,6 +68,17 @@ export class WorldSimulation {
     const map = MAPS[player.currentMap] ?? MAPS.ba_lang;
     this.state = {
       player,
+      playerMotion: {
+        vx: 0,
+        vy: 0,
+        speedRatio: 0,
+        walkCycle: 0,
+        attackAnimTimer: 0,
+        attackAnimDuration: 0.28,
+        attackAnimSlot: 'basic',
+        attackAnimAngle: 0,
+        dustTimer: 0,
+      },
       derived,
       mapId: map.id,
       time: 0,
@@ -116,6 +139,8 @@ export class WorldSimulation {
       floor: 1,
       maxFloors: 3,
       timeRemaining: 210,
+      timeLimit: 210,
+      mechanicTimer: 5,
       finished: false,
       victory: false,
     };
@@ -250,6 +275,8 @@ export class WorldSimulation {
       floor: 1,
       maxFloors: def.floors,
       timeRemaining: def.timeLimitSec,
+      timeLimit: def.timeLimitSec,
+      mechanicTimer: 5.5,
       finished: false,
       victory: false,
     };
@@ -262,72 +289,105 @@ export class WorldSimulation {
     const def = DUNGEONS[dg.dungeonId];
     const mult = DUNGEON_DIFF_MULT[dg.difficulty];
     const floorScale = 1 + (dg.floor - 1) * 0.25;
+    const shiftElems: Element[] = ['kim', 'moc', 'thuy', 'hoa', 'tho'];
     this.state.enemies = [];
 
     if (dg.floor < dg.maxFloors) {
-      // Wave of guards + 1 Elite Warden
-      const count = 4 + dg.floor;
+      // Wave of guards + 1 Elite Warden (Survival Rush spawns extra foes!)
+      const count = (def.mechanic === 'survival_rush' ? 6 : 4) + dg.floor;
       for (let i = 0; i < count; i++) {
         const tplId = def.mobTemplateIds[i % def.mobTemplateIds.length];
         const x = 620 + (i % 3) * 180 + (Math.random() - 0.5) * 40;
-        const y = 260 + Math.floor(i / 3) * 240 + (Math.random() - 0.5) * 40;
-        this.state.enemies.push(
-          this.createEnemyFromTemplate(
-            ENEMY_TEMPLATES[tplId],
-            x,
-            y,
-            'enemy',
-            undefined,
-            mult.hp * floorScale,
-            mult.atk * floorScale
-          )
-        );
-      }
-      this.state.enemies.push(
-        this.createEnemyFromTemplate(
-          ENEMY_TEMPLATES[def.eliteTemplateId],
-          1040,
-          480,
+        const y = 240 + Math.floor(i / 3) * 210 + (Math.random() - 0.5) * 40;
+        const mob = this.createEnemyFromTemplate(
+          ENEMY_TEMPLATES[tplId],
+          x,
+          y,
           'enemy',
           undefined,
           mult.hp * floorScale,
           mult.atk * floorScale
-        )
+        );
+        if (def.mechanic === 'armor_break') mob.def = Math.round(mob.def * 1.25);
+        if (def.mechanic === 'elemental_shift') mob.element = shiftElems[(dg.floor + i) % 5];
+        this.state.enemies.push(mob);
+      }
+      const elite = this.createEnemyFromTemplate(
+        ENEMY_TEMPLATES[def.eliteTemplateId],
+        1040,
+        480,
+        'enemy',
+        undefined,
+        mult.hp * floorScale,
+        mult.atk * floorScale
       );
-    } else {
-      // Final Floor: Boss + 2 Elite Escorts
-      this.state.enemies.push(
-        this.createEnemyFromTemplate(
-          ENEMY_TEMPLATES[def.bossTemplateId],
-          980,
-          480,
-          'enemy',
-          undefined,
-          mult.hp * 1.15,
-          mult.atk * 1.1
-        )
-      );
-      this.state.enemies.push(
-        this.createEnemyFromTemplate(
-          ENEMY_TEMPLATES[def.mobTemplateIds[0]],
-          860,
+      if (def.mechanic === 'elemental_shift') elite.element = shiftElems[(dg.floor + 2) % 5];
+      this.state.enemies.push(elite);
+
+      // Bạch Hổ Đường Floor 2 unique mechanic: Golden Treasure Warden!
+      if (def.mechanic === 'treasure_warden' && dg.floor === 2) {
+        const warden = this.createEnemyFromTemplate(
+          ENEMY_TEMPLATES.bo_khoai,
+          960,
           300,
           'enemy',
-          undefined,
-          mult.hp,
-          mult.atk
-        ),
-        this.createEnemyFromTemplate(
-          ENEMY_TEMPLATES[def.mobTemplateIds[def.mobTemplateIds.length - 1]],
-          860,
-          660,
-          'enemy',
-          undefined,
-          mult.hp,
-          mult.atk
-        )
+          Math.max(10, this.state.player.level),
+          mult.hp * 0.9,
+          mult.atk * 0.9
+        );
+        warden.silverReward = Math.round(warden.silverReward * 3.5);
+        this.state.enemies.push(warden);
+      }
+    } else {
+      // Final Floor: Boss + signature escorts
+      const boss = this.createEnemyFromTemplate(
+        ENEMY_TEMPLATES[def.bossTemplateId],
+        980,
+        480,
+        'enemy',
+        undefined,
+        mult.hp * 1.15,
+        mult.atk * 1.1
       );
+      if (def.mechanic === 'elemental_shift') boss.element = shiftElems[(dg.floor + 3) % 5];
+      this.state.enemies.push(boss);
+
+      if (def.mechanic === 'dual_swordmasters') {
+        this.state.enemies.push(
+          this.createEnemyFromTemplate(ENEMY_TEMPLATES[def.eliteTemplateId], 860, 290, 'enemy', undefined, mult.hp * 0.95, mult.atk),
+          this.createEnemyFromTemplate(ENEMY_TEMPLATES[def.eliteTemplateId], 860, 670, 'enemy', undefined, mult.hp * 0.95, mult.atk)
+        );
+      } else {
+        this.state.enemies.push(
+          this.createEnemyFromTemplate(ENEMY_TEMPLATES[def.mobTemplateIds[0]], 860, 300, 'enemy', undefined, mult.hp, mult.atk),
+          this.createEnemyFromTemplate(ENEMY_TEMPLATES[def.mobTemplateIds[def.mobTemplateIds.length - 1]], 860, 660, 'enemy', undefined, mult.hp, mult.atk)
+        );
+      }
     }
+  }
+
+  private rollDungeonRarity(dungeonId: DungeonId, difficulty: DungeonDifficulty): { rarity: Rarity; pityTriggered: boolean } {
+    const p = this.state.player;
+    const odds = getDungeonDropOdds(dungeonId, difficulty);
+    const r = Math.random() * 100;
+    let rarity: Rarity;
+    if (r < odds.legendary) rarity = 'legendary';
+    else if (r < odds.legendary + odds.epic) rarity = 'epic';
+    else if (r < odds.legendary + odds.epic + odds.rare) rarity = 'rare';
+    else rarity = 'fine';
+
+    let pityTriggered = false;
+    if (rarity === 'legendary') {
+      p.dungeonPity = 0;
+    } else {
+      p.dungeonPity = Math.min(5, (p.dungeonPity ?? 0) + 1);
+      if (p.dungeonPity >= 5) {
+        rarity = 'legendary';
+        p.dungeonPity = 0;
+        pityTriggered = true;
+      }
+    }
+    return { rarity, pityTriggered };
   }
 
   private finishDungeon(victory: boolean, events: GameEvent[]): void {
@@ -343,35 +403,62 @@ export class WorldSimulation {
       const mult = DUNGEON_DIFF_MULT[dg.difficulty];
       p.dungeonClears[dg.dungeonId] = (p.dungeonClears[dg.dungeonId] ?? 0) + 1;
 
-      const silver = Math.round((420 + def.minLevel * 24) * mult.reward);
-      const knb = Math.round(18 * mult.reward);
-      const tinhTier = mult.tinhTier;
-      const tinhCount = dg.difficulty === 'hell' ? 3 : 2;
-      const chanKhi = Math.round((150 + def.minLevel * 8) * mult.reward);
-      const maThao = dg.difficulty === 'hell' ? 8 : dg.difficulty === 'hard' ? 5 : 3;
-      const tayLuyenDa = dg.difficulty === 'hell' ? 4 : dg.difficulty === 'hard' ? 2 : 1;
-      const exp = Math.round((520 + def.minLevel * 32) * mult.reward);
+      const timeRatio = dg.timeRemaining / Math.max(1, dg.timeLimit);
+      const rank: DungeonRank = timeRatio >= 0.48 ? 'S' : timeRatio >= 0.22 ? 'A' : 'B';
+      const rankMult = rank === 'S' ? 1.35 : rank === 'A' ? 1.15 : 1.0;
 
-      const gemTier = (dg.difficulty === 'hell' ? 2 : 1) as 1 | 2;
+      const silverBase = def.dropBias === 'tinh_silver' ? 560 : 420;
+      const silver = Math.round((silverBase + def.minLevel * 24) * mult.reward * rankMult);
+      const knbBase = def.dropBias === 'knb_gem' ? 28 : 18;
+      const knb = Math.round(knbBase * mult.reward * rankMult);
+      const thongBaoBase = def.dropBias === 'mythic_all' ? 32 : 16;
+      const thongBao = Math.round(thongBaoBase * mult.reward * (rank === 'S' ? 1.5 : 1.0));
+      const tinhTier = Math.min(5, mult.tinhTier + (def.dropBias === 'mythic_all' && dg.difficulty === 'hell' ? 1 : 0));
+      const tinhCount = (dg.difficulty === 'hell' ? 3 : 2) + (def.dropBias === 'tinh_silver' || def.dropBias === 'armor_tinh' ? 1 : 0);
+      const chanKhi = Math.round((150 + def.minLevel * 8) * mult.reward * rankMult);
+      const maThao = (dg.difficulty === 'hell' ? 8 : dg.difficulty === 'hard' ? 5 : 3) + (def.dropBias === 'gem_mathao' ? 3 : 0);
+      const tayLuyenDa = (dg.difficulty === 'hell' ? 4 : dg.difficulty === 'hard' ? 2 : 1) + (def.dropBias === 'tayluyen_manual' ? 2 : 0);
+      const exp = Math.round((520 + def.minLevel * 32) * mult.reward * rankMult);
+
+      const gemTier = (dg.difficulty === 'hell' || def.dropBias === 'knb_gem' ? 2 : 1) as 1 | 2;
       const gem = generateGem(gemTier);
-      const rarity: Rarity =
-        dg.difficulty === 'hell' ? 'legendary' : dg.difficulty === 'hard' ? (Math.random() < 0.45 ? 'legendary' : 'epic') : 'epic';
-      const item = generateEquipment(Math.max(p.level, def.minLevel) + 1, rarity);
+      const { rarity, pityTriggered } = this.rollDungeonRarity(dg.dungeonId, dg.difficulty);
+
+      const preferredSlot: EquipSlot | undefined =
+        def.dropBias === 'weapon' || def.dropBias === 'legendary_weapon'
+          ? 'vu_khi'
+          : def.dropBias === 'armor_tinh'
+            ? Math.random() < 0.5 ? 'y_phuc' : 'mu'
+            : undefined;
+      const item = generateEquipment(Math.max(p.level, def.minLevel) + 1, rarity, preferredSlot);
+
+      // S-Rank Bonus Chest Equipment!
+      let bonusItem: typeof item | undefined;
+      if (rank === 'S') {
+        const bonusRarity: Rarity = dg.difficulty === 'hell' ? 'legendary' : 'epic';
+        bonusItem = generateEquipment(Math.max(p.level, def.minLevel) + 1, bonusRarity);
+        if (p.inventory.length < 39) p.inventory.push(bonusItem);
+      }
 
       p.silver += silver;
       p.knb += knb;
+      p.thongBao += thongBao;
       p.huyenTinhTiers[tinhTier - 1] += tinhCount;
       p.huyenTinh = p.huyenTinhTiers[0];
       p.chanKhi += chanKhi;
       p.maThao += maThao;
       p.tayLuyenDa += tayLuyenDa;
       p.gems.push(gem);
+      if (def.dropBias === 'gem_mathao') p.gems.push(generateGem(1));
       if (p.inventory.length < 40) p.inventory.push(item);
       grantPlayerExp(this.state, exp, events);
 
+      dg.rank = rank;
+      dg.pityTriggered = pityTriggered;
       dg.rewards = {
         silver,
         knb,
+        thongBao,
         tinhTier,
         tinhCount,
         chanKhi,
@@ -380,8 +467,10 @@ export class WorldSimulation {
         exp,
         gem,
         item,
+        bonusItem,
       };
       advanceQuestProgress(p, 'dungeon', 1);
+      this.advanceSideQuests('dungeon', 1);
     }
     events.push({ type: 'mode_finish', mode: 'dungeon' });
   }
@@ -421,7 +510,7 @@ export class WorldSimulation {
     }
 
     if (q.type === 'tong_kim') {
-      this.startTongKim();
+      this.startTongKim(events);
       return;
     }
 
@@ -603,7 +692,124 @@ export class WorldSimulation {
     return true;
   }
 
-  // ==================== MARKETPLACE (Chợ Giao Dịch & Đấu Giá) ====================
+  // ==================== STORY v3.0 (Branching Choices, Shards, Side Quests, Endings) ====================
+
+  unlockLoreShard(shardId: LoreShardId, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    if (p.loreShards.includes(shardId)) return false;
+    p.loreShards.push(shardId);
+    const keyMap: Record<LoreShardId, string> = {
+      shard_ba_lang: 'story.shard.ba_lang.title',
+      shard_thanh_thanh: 'story.shard.thanh_thanh.title',
+      shard_kiem_cac: 'story.shard.kiem_cac.title',
+      shard_truong_bach: 'story.shard.truong_bach.title',
+      shard_hoa_son: 'story.shard.hoa_son.title',
+    };
+    events.push({
+      type: 'toast',
+      key: 'toast.shardFound',
+      params: { name: keyMap[shardId] },
+      tone: 'gold',
+    });
+    return true;
+  }
+
+  canChooseEndingTieuDao(): boolean {
+    const p = this.state.player;
+    return (
+      p.storyFlags.includes('spared_loi_chan_thien') &&
+      (p.storyFlags.includes('trusted_luc_thanh_y') || p.lucThanhYBond >= 50) &&
+      p.loreShards.length >= 4
+    );
+  }
+
+  resolveStoryChoice(cutsceneId: string, choiceId: string, events: GameEvent[]): boolean {
+    const scene = STORY_CUTSCENES[cutsceneId];
+    if (!scene) return false;
+    let choice = null;
+    for (const line of scene.lines) {
+      const found = line.choices?.find((c) => c.id === choiceId);
+      if (found) {
+        choice = found;
+        break;
+      }
+    }
+    if (!choice) return false;
+
+    const p = this.state.player;
+    if (choice.triggerEnding === 'tieu_dao' && !this.canChooseEndingTieuDao()) {
+      events.push({ type: 'toast', key: 'story.lockedChoice', tone: 'danger' });
+      return false;
+    }
+
+    if (choice.flag && !p.storyFlags.includes(choice.flag)) {
+      p.storyFlags.push(choice.flag);
+    }
+    if (choice.alignmentDelta) {
+      p.alignment = Math.max(-100, Math.min(100, p.alignment + choice.alignmentDelta));
+    }
+    if (choice.bondDelta) {
+      p.lucThanhYBond = Math.max(0, Math.min(100, p.lucThanhYBond + choice.bondDelta));
+    }
+    if (choice.rewardSilver) p.silver += choice.rewardSilver;
+    if (choice.rewardKnb) p.knb += choice.rewardKnb;
+    if (choice.rewardThongBao) p.thongBao += choice.rewardThongBao;
+    if (choice.grantShard) this.unlockLoreShard(choice.grantShard, events);
+
+    if (choice.triggerEnding) {
+      p.activeEnding = choice.triggerEnding;
+      if (!p.unlockedEndings.includes(choice.triggerEnding)) {
+        p.unlockedEndings.push(choice.triggerEnding);
+      }
+      events.push({
+        type: 'toast',
+        key: 'toast.endingUnlocked',
+        params: { name: `story.ending.${choice.triggerEnding}.title` },
+        tone: 'gold',
+      });
+    }
+
+    this.state.derived = computeDerivedStats(p);
+    return true;
+  }
+
+  acceptSideQuest(id: SideQuestId): boolean {
+    const sq = this.state.player.sideQuests[id];
+    if (!sq || sq.accepted || sq.completed) return false;
+    sq.accepted = true;
+    return true;
+  }
+
+  private advanceSideQuests(type: 'kill' | 'enhance' | 'dungeon' | 'boss', amount = 1, mapId?: MapId): void {
+    const p = this.state.player;
+    for (const id of Object.keys(SIDE_QUESTS) as SideQuestId[]) {
+      const def = SIDE_QUESTS[id];
+      const st = p.sideQuests[id];
+      if (!st || !st.accepted || st.completed) continue;
+      if (def.type !== type) continue;
+      if (def.targetMap && mapId && def.targetMap !== mapId && type !== 'dungeon') continue;
+      st.progress = Math.min(def.targetCount, st.progress + amount);
+    }
+  }
+
+  claimSideQuest(id: SideQuestId, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const def = SIDE_QUESTS[id];
+    const st = p.sideQuests[id];
+    if (!def || !st || !st.accepted || st.completed || st.progress < def.targetCount) return false;
+    st.completed = true;
+    p.silver += def.rewardSilver;
+    p.knb += def.rewardKnb;
+    p.thongBao += def.rewardThongBao;
+    p.lucThanhYBond = Math.min(100, p.lucThanhYBond + def.rewardBond);
+    if (def.rewardMaThao) p.maThao += def.rewardMaThao;
+    if (def.rewardTayLuyen) p.tayLuyenDa += def.rewardTayLuyen;
+    if (def.rewardShard) this.unlockLoreShard(def.rewardShard, events);
+    events.push({ type: 'toast', key: 'toast.sqClaimed', tone: 'gold' });
+    return true;
+  }
+
+  // ==================== MARKETPLACE (Chợ Giao Dịch, Đấu Giá & Tiền Trang) ====================
 
   refreshMarket(paid: boolean, events: GameEvent[]): boolean {
     const p = this.state.player;
@@ -614,6 +820,9 @@ export class WorldSimulation {
       }
       p.silver -= 80;
     }
+    const nextRate = rollNextExchangeRate(this.state.market.exchangeRateSilverPer10Knb);
+    this.state.market.exchangeRateSilverPer10Knb = nextRate.rate;
+    this.state.market.exchangeTrend = nextRate.trend;
     this.state.market.listings = generateMarketListings(p.level);
     return true;
   }
@@ -630,9 +839,14 @@ export class WorldSimulation {
       events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
       return false;
     }
+    if (listing.currency === 'thong_bao' && p.thongBao < listing.price) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
 
     if (listing.currency === 'silver') p.silver -= listing.price;
-    else p.knb -= listing.price;
+    else if (listing.currency === 'knb') p.knb -= listing.price;
+    else p.thongBao -= listing.price;
     listing.sold = true;
 
     if (listing.kind === 'item' && listing.item && p.inventory.length < 40) {
@@ -655,22 +869,33 @@ export class WorldSimulation {
     return true;
   }
 
-  listItemOnMarket(itemId: string, events: GameEvent[]): boolean {
+  listItemOnMarket(itemId: string, tier: ListingTier = 'standard', events: GameEvent[] = []): boolean {
     const p = this.state.player;
     const idx = p.inventory.findIndex((i) => i.id === itemId);
     if (idx === -1) return false;
     const item = p.inventory.splice(idx, 1)[0];
-    const est = estimatePlayerSalePrice(item);
+    const est = estimatePlayerSalePrice(item, tier);
     this.state.market.playerListings.push({
       id: nextUid('pl'),
       item,
       askPrice: est.price,
       currency: est.currency,
-      remainingSec: 12,
+      tier,
+      remainingSec: est.durationSec,
       sold: false,
     });
     advanceQuestProgress(p, 'market', 1);
     events.push({ type: 'toast', key: 'toast.marketListed', tone: 'success' });
+    return true;
+  }
+
+  cancelMarketListing(listingId: string, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const idx = this.state.market.playerListings.findIndex((l) => l.id === listingId && !l.sold);
+    if (idx === -1) return false;
+    const [removed] = this.state.market.playerListings.splice(idx, 1);
+    if (p.inventory.length < 40) p.inventory.push(removed.item);
+    events.push({ type: 'toast', key: 'toast.listingCanceled', tone: 'info' });
     return true;
   }
 
@@ -685,9 +910,54 @@ export class WorldSimulation {
     return true;
   }
 
+  exchangeCurrency(
+    mode: 'silver_to_knb' | 'knb_to_silver',
+    batches: number,
+    events: GameEvent[]
+  ): boolean {
+    const p = this.state.player;
+    const rate = this.state.market.exchangeRateSilverPer10Knb;
+    const count = Math.max(1, Math.floor(batches));
+    if (mode === 'silver_to_knb') {
+      const silverCost = rate * count;
+      if (p.silver < silverCost) {
+        events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+        return false;
+      }
+      p.silver -= silverCost;
+      p.knb += 10 * count;
+    } else {
+      const knbCost = 10 * count;
+      if (p.knb < knbCost) {
+        events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+        return false;
+      }
+      p.knb -= knbCost;
+      p.silver += Math.round(rate * 0.96 * count);
+    }
+    advanceQuestProgress(p, 'market', 1);
+    events.push({ type: 'toast', key: 'toast.exchanged', tone: 'gold' });
+    return true;
+  }
+
+  exchangeThongBao(offer: 'keys' | 'gem2' | 'tay_luyen', events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const cost = offer === 'keys' ? 15 : offer === 'gem2' ? 25 : 20;
+    if (p.thongBao < cost) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    p.thongBao -= cost;
+    if (offer === 'keys') p.dungeonKeys += 2;
+    else if (offer === 'gem2') p.gems.push(generateGem(2));
+    else p.tayLuyenDa += 3;
+    events.push({ type: 'toast', key: 'toast.exchanged', tone: 'gold' });
+    return true;
+  }
+
   // ==================== TỐNG KIM & LÔI ĐÀI ====================
 
-  startTongKim(): void {
+  startTongKim(events: GameEvent[] = []): void {
     this.switchMap('tong_kim');
     this.state.tongKim.active = true;
     this.state.tongKim.timeRemaining = 180;
@@ -705,6 +975,28 @@ export class WorldSimulation {
         Math.max(18, p.level + 2)
       )
     );
+
+    // STORY CONSEQUENCE: If player spared Lôi Chấn Thiên in Chapter III, he fights beside you!
+    if (p.storyFlags.includes('spared_loi_chan_thien')) {
+      const loiAlly = this.createEnemyFromTemplate(
+        ENEMY_TEMPLATES.boss_thiet_chuong,
+        p.x + 85,
+        p.y - 45,
+        'ally',
+        Math.max(20, p.level + 2),
+        0.55,
+        1.15
+      );
+      loiAlly.tier = 'tong_kim_captain';
+      this.state.enemies.push(loiAlly);
+      events.push({
+        type: 'banter',
+        speakerKey: 'enemy.boss_thiet_chuong',
+        portrait: 'assets/enemies/boss_thiet_chuong.webp',
+        textKey: 'banter.loi_ally.enter',
+        tone: 'ally',
+      });
+    }
   }
 
   private spawnTongKimWave(): void {
@@ -811,6 +1103,16 @@ export class WorldSimulation {
     this.state.cinematicCalloutKey = 'canvas.bossAppear';
     events.push({ type: 'boss_spawn', nameKey: tpl.nameKey, x: pos.x, y: pos.y });
     events.push({ type: 'toast', key: 'toast.bossAppeared', params: { boss: tpl.nameKey }, tone: 'gold' });
+    const banter = BOSS_BANTERS[tpl.id];
+    if (banter) {
+      events.push({
+        type: 'banter',
+        speakerKey: banter.speakerKey,
+        portrait: banter.portrait,
+        textKey: banter.spawnKey,
+        tone: 'boss',
+      });
+    }
     return true;
   }
 
@@ -913,6 +1215,7 @@ export class WorldSimulation {
       p.huyenTinh = p.huyenTinhTiers[0];
       this.state.derived = computeDerivedStats(p);
       advanceQuestProgress(p, 'enhance', 1);
+      this.advanceSideQuests('enhance', 1);
     }
     return res;
   }
@@ -1023,6 +1326,7 @@ export class WorldSimulation {
     grantPlayerExp(this.state, enemy.expReward, events);
     p.chanKhi += enemy.chanKhiReward;
     advanceQuestProgress(p, 'kill', 1, { mapId: this.state.mapId });
+    this.advanceSideQuests('kill', 1, this.state.mapId);
 
     if (enemy.silverReward > 0) {
       this.state.loot.push({
@@ -1111,7 +1415,26 @@ export class WorldSimulation {
       this.state.bossMeter = 0;
       p.statsTracked.bossKills += 1;
       p.knb += 25;
+      p.thongBao += 15;
       advanceQuestProgress(p, 'boss', 1, { bossId: enemy.templateId });
+      this.advanceSideQuests('boss', 1, this.state.mapId);
+
+      // Boss defeat banter & automatic Post-Boss Story Cutscene!
+      const banter = BOSS_BANTERS[enemy.templateId];
+      if (banter) {
+        events.push({
+          type: 'banter',
+          speakerKey: banter.speakerKey,
+          portrait: banter.portrait,
+          textKey: banter.defeatKey,
+          tone: 'boss',
+        });
+      }
+      const postSceneId = POST_BOSS_CUTSCENE[enemy.templateId];
+      if (postSceneId && !p.seenCutscenes.includes(postSceneId)) {
+        p.seenCutscenes.push(postSceneId);
+        events.push({ type: 'cutscene_open', cutsceneId: postSceneId });
+      }
     } else if (map.mode === 'field' && !this.state.bossActive) {
       const gain = enemy.tier === 'elite' ? 18 : 6;
       this.state.bossMeter = Math.min(100, this.state.bossMeter + gain);
@@ -1355,6 +1678,12 @@ export class WorldSimulation {
     }
 
     const activeSpeed = p.mounted && p.activeMount ? this.state.derived.mountedSpeed : this.state.derived.moveSpeed;
+    const prevPlayerX = p.x;
+    const prevPlayerY = p.y;
+
+    if (this.state.playerMotion.attackAnimTimer > 0) {
+      this.state.playerMotion.attackAnimTimer = Math.max(0, this.state.playerMotion.attackAnimTimer - dt);
+    }
 
     if (p.dashTimer > 0) {
       p.dashTimer = Math.max(0, p.dashTimer - dt);
@@ -1379,6 +1708,18 @@ export class WorldSimulation {
       p.x = next.x;
       p.y = next.y;
       p.facing = Math.atan2(ny, nx);
+    }
+
+    // Update fluid PlayerMotionState for procedural walk/gallop/lean animations
+    const safeDt = Math.max(0.001, dt);
+    const mvx = (p.x - prevPlayerX) / safeDt;
+    const mvy = (p.y - prevPlayerY) / safeDt;
+    const speedMag = Math.hypot(mvx, mvy);
+    this.state.playerMotion.vx = mvx;
+    this.state.playerMotion.vy = mvy;
+    this.state.playerMotion.speedRatio = Math.min(1.5, speedMag / Math.max(1, this.state.derived.moveSpeed));
+    if (speedMag > 15) {
+      this.state.playerMotion.walkCycle += dt * (p.mounted ? 13.5 : 10.5) * Math.min(1.3, this.state.playerMotion.speedRatio);
     }
 
     const resolveAimAngle = (): number => {
@@ -1613,10 +1954,61 @@ export class WorldSimulation {
       }
     }
 
-    // Dungeon Multi-Floor Tick
+    // Dungeon Multi-Floor Tick + Per-Dungeon Environmental Mechanics
     if (this.state.dungeon.active) {
       const dg = this.state.dungeon;
+      const def = DUNGEONS[dg.dungeonId];
       dg.timeRemaining = Math.max(0, dg.timeRemaining - dt);
+      dg.mechanicTimer -= dt;
+      if (dg.mechanicTimer <= 0) {
+        dg.mechanicTimer = 6.5;
+        const foe = this.state.enemies.find((e) => e.faction === 'enemy' && e.hp > 0);
+        if (foe && def.mechanic === 'poison_mist') {
+          this.state.hazards.push({
+            uid: nextUid('hz'),
+            owner: 'player',
+            x: foe.x,
+            y: foe.y,
+            radius: 105,
+            element: 'moc',
+            dps: this.state.derived.atk * 0.42,
+            tickTimer: 0.1,
+            remaining: 4.0,
+            maxRemaining: 4.0,
+            kind: 'trap',
+          });
+        } else if (foe && def.mechanic === 'sword_rain') {
+          this.state.hazards.push({
+            uid: nextUid('hz'),
+            owner: 'player',
+            x: foe.x,
+            y: foe.y,
+            radius: 95,
+            element: 'kim',
+            dps: this.state.derived.atk * 0.55,
+            tickTimer: 0.1,
+            remaining: 3.0,
+            maxRemaining: 3.0,
+            kind: 'sword_array',
+          });
+        } else if (foe && def.mechanic === 'frost_altar') {
+          this.state.hazards.push({
+            uid: nextUid('hz'),
+            owner: 'player',
+            x: foe.x,
+            y: foe.y,
+            radius: 110,
+            element: 'thuy',
+            dps: this.state.derived.atk * 0.4,
+            tickTimer: 0.1,
+            remaining: 4.2,
+            maxRemaining: 4.2,
+            kind: 'frost_trail',
+            slowAmount: 0.35,
+          });
+        }
+      }
+
       const remainingEnemies = this.state.enemies.filter((e) => e.faction === 'enemy' && e.hp > 0).length;
       if (remainingEnemies === 0) {
         if (dg.floor < dg.maxFloors) {
@@ -1720,10 +2112,16 @@ export class WorldSimulation {
       shield: Math.round(p.shield),
       silver: p.silver,
       knb: p.knb,
+      thongBao: p.thongBao,
       huyenTinh: p.huyenTinhTiers[0],
       chanKhi: p.chanKhi,
       maThao: p.maThao,
       dungeonKeys: p.dungeonKeys,
+      dungeonPity: p.dungeonPity,
+      lucThanhYBond: p.lucThanhYBond,
+      loreShardCount: p.loreShards.length,
+      unlockedEndings: [...p.unlockedEndings],
+      activeEnding: p.activeEnding,
       hpPotions: p.hpPotions,
       mpPotions: p.mpPotions,
       bossTokens: p.bossTokens,

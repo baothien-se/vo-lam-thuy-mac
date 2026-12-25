@@ -142,6 +142,23 @@ export class InkRenderer {
     this.decals.update(dt, this.width, this.height);
     this.particles.update(dt);
 
+    // Emit organic footstep / galloping hoof dust while player is moving!
+    if (state.playerMotion.speedRatio > 0.12) {
+      state.playerMotion.dustTimer -= dt;
+      if (state.playerMotion.dustTimer <= 0) {
+        state.playerMotion.dustTimer = state.player.mounted ? 0.12 : 0.22;
+        this.particles.burst(
+          state.player.x,
+          state.player.y + 20,
+          state.player.mounted ? '#e7d5b5' : '#a8a29e',
+          state.player.mounted ? 4 : 2,
+          55,
+          state.player.mounted ? 3.8 : 2.6,
+          0.34
+        );
+      }
+    }
+
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
 
@@ -285,7 +302,7 @@ export class InkRenderer {
       const near = Math.hypot(state.player.x - npc.x, state.player.y - npc.y) < 92;
       queue.push({
         y: npc.y,
-        draw: () => drawNpcSprite(ctx, npc, state.time, t(locale, npc.nameKey), near),
+        draw: () => drawNpcSprite(ctx, npc, state.time, t(locale, npc.nameKey), near, state.player.x),
       });
     }
 
@@ -298,7 +315,7 @@ export class InkRenderer {
 
     queue.push({
       y: state.player.y,
-      draw: () => drawPlayerSprite(ctx, state.player, state.time),
+      draw: () => drawPlayerSprite(ctx, state.player, state.playerMotion, state.time),
     });
 
     queue.sort((a, b) => a.y - b.y);

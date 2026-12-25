@@ -55,10 +55,27 @@ export function ModeResultModal() {
       >
         <div className="text-center space-y-3">
           <Trophy className={`w-10 h-10 mx-auto ${dg.victory ? 'text-amber-400' : 'text-stone-500'}`} />
+          {dg.victory && dg.rank && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <span className="px-3 py-0.5 rounded-full bg-amber-500 text-stone-950 text-xs font-bold">
+                {t(locale, 'dungeon.rankLabel', { rank: dg.rank })}
+              </span>
+              {dg.rank === 'S' && (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-emerald-100 text-[11px] font-bold">
+                  {t(locale, 'dungeon.sRankBonus')}
+                </span>
+              )}
+              {dg.pityTriggered && (
+                <span className="px-2 py-0.5 rounded-full bg-red-700 text-amber-100 text-[11px] font-bold">
+                  ★ {t(locale, 'dungeon.pityHit')}
+                </span>
+              )}
+            </div>
+          )}
           {dg.rewards && (
             <div className="ink-paper-card rounded-xl p-3 text-xs text-emerald-300 space-y-1">
               <div>
-                EXP +{dg.rewards.exp} • 🪙 +{dg.rewards.silver} • 💎 +{dg.rewards.knb} • ☯ +{dg.rewards.chanKhi}
+                EXP +{dg.rewards.exp} • 🪙 +{dg.rewards.silver} • 💎 +{dg.rewards.knb} • 🏮 +{dg.rewards.thongBao} • ☯ +{dg.rewards.chanKhi}
               </div>
               <div>
                 ✦ {t(locale, 'forge.tinhTier', { tier: dg.rewards.tinhTier })} ×{dg.rewards.tinhCount} • 🌿 +{dg.rewards.maThao} • 🪨 +{dg.rewards.tayLuyenDa}
@@ -71,6 +88,11 @@ export function ModeResultModal() {
               {dg.rewards.item && (
                 <div className="text-amber-300 font-bold">
                   + {t(locale, dg.rewards.item.nameKey)} ({t(locale, `rarity.${dg.rewards.item.rarity}`)})
+                </div>
+              )}
+              {dg.rewards.bonusItem && (
+                <div className="text-rose-300 font-bold">
+                  ★ [S] + {t(locale, dg.rewards.bonusItem.nameKey)} ({t(locale, `rarity.${dg.rewards.bonusItem.rarity}`)})
                 </div>
               )}
             </div>
