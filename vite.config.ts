@@ -3,7 +3,11 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const isGhPages = process.env.GITHUB_ACTIONS === 'true' || process.env.DEPLOY_TARGET === 'gh-pages';
+const base = isGhPages ? '/vo-lam-thuy-mac/' : '/';
+
 export default defineConfig({
+  base,
   plugins: [
     react(),
     tailwindcss(),
@@ -18,6 +22,8 @@ export default defineConfig({
         background_color: '#f2eadb',
         display: 'standalone',
         orientation: 'any',
+        start_url: base,
+        scope: base,
         icons: [
           {
             src: 'icon.svg',
