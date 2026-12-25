@@ -380,7 +380,7 @@ export function executePlayerSkill(
       const speed = slot === 'ult' ? 420 : 530;
       const style = p.sect === 'cai_bang' ? 'dragon' : 'dart';
       for (let i = 0; i < count; i++) {
-        const offset = count === 1 ? 0 : (i / (count - 1) - 0.5) * spread;
+        const offset = (i / (count - 1) - 0.5) * spread;
         const a = aimAngle + offset;
         world.projectiles.push({
           uid: nextUid('proj'),
