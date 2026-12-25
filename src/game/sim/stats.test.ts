@@ -12,7 +12,7 @@ describe('Derived stats, Kích Ẩn, Manuals, Meridians & Alignment', () => {
     // Upgrade meridian
     p.meridians.bach_hoi = 3;
     const afterMeridian = computeDerivedStats(p);
-    expect(afterMeridian.atk).toBe(base.atk + 36);
+    expect(afterMeridian.atk).toBe(base.atk + 48);
 
     // Equip Dịch Cân Kinh (+20% HP, +15% elemRes)
     p.equippedManuals[0] = 'dich_can';
@@ -27,6 +27,6 @@ describe('Derived stats, Kích Ẩn, Manuals, Meridians & Alignment', () => {
     expect(demonic.critRate).toBeCloseTo(afterManual.critRate + 0.15, 3);
     expect(demonic.lifesteal).toBeCloseTo(afterManual.lifesteal + 0.06, 3);
 
-    expect(getRealmForLevel(35).index).toBe(3);
+    expect(getRealmForLevel(40).index).toBe(3);
   });
 });

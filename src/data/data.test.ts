@@ -31,13 +31,13 @@ describe('game data registry integrity', () => {
     }
   });
 
-  it('defines 7 maps, 4 field bosses with 2-phase Hoa Son boss, 8 meridians, 5 realms, 12 quests, 6 encounters', () => {
-    expect(MAP_LIST).toHaveLength(7);
+  it('defines 8 maps, 4 field bosses with 2-phase Hoa Son boss, 8 meridians, 5 realms, 15 quests, 6 encounters', () => {
+    expect(MAP_LIST).toHaveLength(8);
     expect(MERIDIANS).toHaveLength(8);
     expect(REALMS).toHaveLength(5);
-    expect(MAIN_QUESTS).toHaveLength(12);
+    expect(MAIN_QUESTS).toHaveLength(15);
     expect(ENCOUNTERS).toHaveLength(6);
-    expect(SHOP_ITEMS).toHaveLength(3);
+    expect(SHOP_ITEMS).toHaveLength(6);
     expect(ENEMY_TEMPLATES.boss_doc_co.element).toBe('hoa');
     expect(ENEMY_TEMPLATES.boss_doc_co.phase2Element).toBe('tho');
 

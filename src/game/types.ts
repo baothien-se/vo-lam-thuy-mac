@@ -37,7 +37,23 @@ export type MapId =
   | 'truong_bach'
   | 'hoa_son'
   | 'tong_kim'
-  | 'loi_dai';
+  | 'loi_dai'
+  | 'dungeon';
+
+export type DungeonId = 'bach_ho' | 'tieu_dao' | 'tang_kiem';
+export type DungeonDifficulty = 'normal' | 'hard' | 'hell';
+
+export type MountId = 'bach_long' | 'xich_tho' | 'o_van' | 'ky_lan' | 'hoa_phung';
+
+export type GemKind = 'ruby' | 'jade' | 'sapphire'; // ruby=+ATK, jade=+MaxHP, sapphire=+Crit/ElemRes
+
+export type WeaponArtId =
+  | 'kim_long_truong'
+  | 'bao_vu_am_khi'
+  | 'bang_phach_kiem'
+  | 'da_cau_bong'
+  | 'thai_cuc_kiem'
+  | 'do_long_dao';
 
 export type MeridianId =
   | 'bach_hoi'
@@ -74,6 +90,11 @@ export interface StatLine {
   value: number;
 }
 
+export interface GemItem {
+  kind: GemKind;
+  tier: 1 | 2 | 3 | 4 | 5;
+}
+
 export interface ItemInstance {
   id: string;
   nameKey: string;
@@ -81,10 +102,112 @@ export interface ItemInstance {
   rarity: Rarity;
   element: Element;
   levelReq: number;
-  enhanceLevel: number;
+  enhanceLevel: number; // 0..15
   pity: number;
+  weaponArt?: WeaponArtId;
   mainStats: StatLine[];
   hiddenStat: StatLine;
+  sockets: (GemItem | null)[]; // 3 gem slots
+}
+
+export interface MountDef {
+  id: MountId;
+  nameKey: string;
+  descKey: string;
+  image: string;
+  speedBonus: number; // fraction e.g. 0.28 = +28%
+  atkBonus: number;
+  hpBonus: number;
+  defBonus: number;
+  critBonus: number;
+  unlockPriceSilver?: number;
+  unlockPriceKnb?: number;
+}
+
+export interface DungeonDef {
+  id: DungeonId;
+  nameKey: string;
+  descKey: string;
+  minLevel: number;
+  floors: number;
+  timeLimitSec: number;
+  bossTemplateId: string;
+  mobTemplateIds: string[];
+  eliteTemplateId: string;
+}
+
+export interface DungeonState {
+  active: boolean;
+  dungeonId: DungeonId;
+  difficulty: DungeonDifficulty;
+  floor: number;
+  maxFloors: number;
+  timeRemaining: number;
+  finished: boolean;
+  victory: boolean;
+  rewards?: {
+    silver: number;
+    knb: number;
+    tinhTier: number;
+    tinhCount: number;
+    chanKhi: number;
+    maThao: number;
+    tayLuyenDa: number;
+    exp: number;
+    gem?: GemItem;
+    item?: ItemInstance;
+  };
+}
+
+export interface MarketListing {
+  id: string;
+  kind: 'item' | 'gem' | 'tinh' | 'ma_thao' | 'tay_luyen' | 'dungeon_key' | 'boss_token';
+  currency: 'silver' | 'knb';
+  price: number;
+  isBargain: boolean;
+  item?: ItemInstance;
+  gem?: GemItem;
+  tinhTier?: number;
+  amount?: number;
+  sold?: boolean;
+}
+
+export interface PlayerListing {
+  id: string;
+  item: ItemInstance;
+  askPrice: number;
+  currency: 'silver' | 'knb';
+  remainingSec: number;
+  sold: boolean;
+}
+
+export interface MarketState {
+  listings: MarketListing[];
+  playerListings: PlayerListing[];
+  refreshCooldown: number;
+}
+
+export interface CutsceneLine {
+  speakerKey: string;
+  portrait: string;
+  textKey: string;
+}
+
+export interface StoryCutsceneDef {
+  id: string;
+  chapter: number;
+  titleKey: string;
+  lines: CutsceneLine[];
+}
+
+export interface AutoPathState {
+  active: boolean;
+  targetMap: MapId;
+  targetX: number;
+  targetY: number;
+  arriveAction: 'none' | 'npc' | 'combat' | 'dungeon' | 'boss';
+  npcRole?: NpcRole;
+  guideKey: string;
 }
 
 export interface PotentialPoints {
@@ -102,6 +225,7 @@ export interface DerivedStats {
   critRate: number;
   critDmg: number;
   moveSpeed: number;
+  mountedSpeed: number;
   attackSpeed: number;
   lifesteal: number;
   elemRes: number;
@@ -156,6 +280,8 @@ export interface SectDef {
   baseDef: number;
   baseSpeed: number;
   weaponStyle: 'staff' | 'darts' | 'sword_frost' | 'palm_fire' | 'sword_taichi';
+  defaultWeaponArt: WeaponArtId;
+  heroSprite: string;
   suggestedPotential: PotentialPoints;
   skills: Record<SkillSlot, SkillDef>;
 }
@@ -177,7 +303,7 @@ export interface MeridianDef {
   perLevel: number;
   maxLevel: number;
   baseCost: number;
-  x: number; // 0..100 normalized body chart coords
+  x: number;
   y: number;
 }
 
@@ -191,24 +317,55 @@ export interface RealmDef {
 
 export interface QuestDef {
   id: string;
+  chapter: number;
   titleKey: string;
   descKey: string;
-  type: 'kill' | 'reaction' | 'break' | 'perfect_dodge' | 'boss' | 'meridian' | 'enhance' | 'tong_kim' | 'loi_dai' | 'encounter' | 'hidden_equip';
+  guideKey: string;
+  cutsceneId?: string;
+  type:
+    | 'kill'
+    | 'reaction'
+    | 'break'
+    | 'perfect_dodge'
+    | 'boss'
+    | 'meridian'
+    | 'enhance'
+    | 'tong_kim'
+    | 'loi_dai'
+    | 'encounter'
+    | 'hidden_equip'
+    | 'dungeon'
+    | 'gem'
+    | 'mount'
+    | 'market';
   targetMap?: MapId;
   targetBossId?: string;
+  targetNpc?: NpcRole;
   targetCount: number;
   rewardExp: number;
   rewardSilver: number;
+  rewardKnb?: number;
   rewardTinh: number;
   rewardChanKhi: number;
+  rewardMaThao?: number;
   rewardManual?: ManualId;
+  rewardMount?: MountId;
 }
 
 export interface EncounterChoiceDef {
   labelKey: string;
   hintKey: string;
   alignmentDelta: number;
-  outcome: 'silver_manual' | 'rob_buff' | 'defend_loot' | 'loot_silver' | 'black_market' | 'heal_chankhi' | 'absorb_exp' | 'comprehend' | 'duel_elite';
+  outcome:
+    | 'silver_manual'
+    | 'rob_buff'
+    | 'defend_loot'
+    | 'loot_silver'
+    | 'black_market'
+    | 'heal_chankhi'
+    | 'absorb_exp'
+    | 'comprehend'
+    | 'duel_elite';
 }
 
 export interface EncounterDef {
@@ -232,6 +389,7 @@ export interface NpcEntity {
   nameKey: string;
   x: number;
   y: number;
+  sprite: string;
 }
 
 export interface EnemyTemplate {
@@ -239,8 +397,17 @@ export interface EnemyTemplate {
   nameKey: string;
   element: Element;
   phase2Element?: Element;
-  tier: 'normal' | 'elite' | 'boss' | 'bounty' | 'tong_kim_soldier' | 'tong_kim_captain' | 'tong_kim_general' | 'loi_dai_master';
+  tier:
+    | 'normal'
+    | 'elite'
+    | 'boss'
+    | 'bounty'
+    | 'tong_kim_soldier'
+    | 'tong_kim_captain'
+    | 'tong_kim_general'
+    | 'loi_dai_master';
   sectStyle?: SectId;
+  spriteKey: string;
   level: number;
   hp: number;
   atk: number;
@@ -264,9 +431,10 @@ export interface MapDef {
   width: number;
   height: number;
   safeZone: boolean;
-  mode: 'hub' | 'field' | 'tong_kim' | 'loi_dai';
+  mode: 'hub' | 'field' | 'tong_kim' | 'loi_dai' | 'dungeon';
   theme: MusicTheme;
-  biome: 'village' | 'bamboo' | 'cliff' | 'snow' | 'peak' | 'battlefield' | 'arena';
+  biome: 'village' | 'bamboo' | 'cliff' | 'snow' | 'peak' | 'battlefield' | 'arena' | 'dungeon';
+  bgImage: string;
   spawnX: number;
   spawnY: number;
   npcs: NpcEntity[];
@@ -289,17 +457,27 @@ export interface PlayerState {
   y: number;
   facing: number;
   silver: number;
-  huyenTinh: number;
+  knb: number; // Kim Nguyên Bảo
+  huyenTinh: number; // legacy T1 alias (always synced with huyenTinhTiers[0])
+  huyenTinhTiers: [number, number, number, number, number]; // Lv1..Lv5 Huyền Tinh
+  tayLuyenDa: number;
+  maThao: number;
+  dungeonKeys: number;
   chanKhi: number;
   hpPotions: number;
   mpPotions: number;
   bossTokens: number;
-  alignment: number; // -100..+100
+  alignment: number;
   unspentPotential: number;
   potential: PotentialPoints;
   meridians: Record<MeridianId, number>;
   equipment: Partial<Record<EquipSlot, ItemInstance>>;
   inventory: ItemInstance[];
+  gems: GemItem[];
+  unlockedMounts: MountId[];
+  activeMount: MountId | null;
+  mounted: boolean;
+  mountRanks: Record<MountId, number>;
   unlockedManuals: ManualId[];
   equippedManuals: [ManualId | null, ManualId | null];
   cooldowns: Record<SkillSlot, number>;
@@ -322,8 +500,10 @@ export interface PlayerState {
   questIndex: number;
   questProgress: number;
   repeatableQuestCount: number;
+  seenCutscenes: string[];
   loiDaiHighestTier: number;
   tongKimBestMerit: number;
+  dungeonClears: Record<DungeonId, number>;
   statsTracked: {
     kills: number;
     reactions: number;
@@ -352,6 +532,7 @@ export interface EnemyEntity {
   uid: string;
   templateId: string;
   nameKey: string;
+  spriteKey: string;
   faction: 'enemy' | 'ally';
   tier: EnemyTemplate['tier'];
   sectStyle?: SectId;
@@ -430,8 +611,9 @@ export interface GroundLoot {
   uid: string;
   x: number;
   y: number;
-  kind: 'item' | 'silver' | 'tinh' | 'manual';
+  kind: 'item' | 'silver' | 'tinh' | 'manual' | 'gem' | 'ma_thao';
   item?: ItemInstance;
+  gem?: GemItem;
   manualId?: ManualId;
   amount?: number;
   age: number;
@@ -454,7 +636,7 @@ export interface TongKimState {
   kills: number;
   waveTimer: number;
   flagOwner: 'song' | 'jin' | 'neutral';
-  flagProgress: number; // -100..+100
+  flagProgress: number;
   flagTickTimer: number;
   finished: boolean;
   rankKey?: string;
@@ -482,8 +664,11 @@ export type GameEvent =
   | { type: 'level_up'; level: number; x: number; y: number }
   | { type: 'toast'; key: string; params?: Record<string, string | number>; tone?: 'info' | 'gold' | 'danger' | 'success' }
   | { type: 'encounter_open'; encounterId: string }
+  | { type: 'cutscene_open'; cutsceneId: string }
+  | { type: 'npc_open'; role: NpcRole }
+  | { type: 'panel_open'; panel: 'dungeon' }
   | { type: 'player_death' }
-  | { type: 'mode_finish'; mode: 'tong_kim' | 'loi_dai' };
+  | { type: 'mode_finish'; mode: 'tong_kim' | 'loi_dai' | 'dungeon' };
 
 export interface WorldState {
   player: PlayerState;
@@ -499,7 +684,7 @@ export interface WorldState {
   cameraY: number;
   shakeTimer: number;
   shakeIntensity: number;
-  bossMeter: number; // 0..100
+  bossMeter: number;
   bossActive: boolean;
   bountyTimer: number;
   encounterSpawnTimer: number;
@@ -510,8 +695,11 @@ export interface WorldState {
   loot: GroundLoot[];
   encounterNode: EncounterNode | null;
   activeEncounterId: string | null;
+  autoPath: AutoPathState | null;
   tongKim: TongKimState;
   loiDai: LoiDaiState;
+  dungeon: DungeonState;
+  market: MarketState;
   paused: boolean;
 }
 
@@ -529,10 +717,11 @@ export interface InputState {
 }
 
 export interface AudioSettings {
-  master: number; // 0..1
-  bgm: number; // 0..1
-  sfx: number; // 0..1
+  master: number;
+  bgm: number;
+  sfx: number;
   muted: boolean;
+  customBgmName?: string;
 }
 
 export interface HudSnapshot {
@@ -549,8 +738,11 @@ export interface HudSnapshot {
   maxMp: number;
   shield: number;
   silver: number;
+  knb: number;
   huyenTinh: number;
   chanKhi: number;
+  maThao: number;
+  dungeonKeys: number;
   hpPotions: number;
   mpPotions: number;
   bossTokens: number;
@@ -561,6 +753,10 @@ export interface HudSnapshot {
   mapId: MapId;
   safeZone: boolean;
   bossMeter: number;
+  activeMount: MountId | null;
+  mounted: boolean;
+  autoPathActive: boolean;
+  autoPathGuideKey: string | null;
   cooldowns: Record<SkillSlot, number>;
   maxCooldowns: Record<SkillSlot, number>;
   dashCharges: number;
@@ -572,6 +768,7 @@ export interface HudSnapshot {
   guaranteedCritActive: boolean;
   activeBoss: {
     nameKey: string;
+    spriteKey: string;
     element: Element;
     hp: number;
     maxHp: number;
@@ -582,13 +779,16 @@ export interface HudSnapshot {
   } | null;
   nearbyNpc: NpcEntity | null;
   nearbyEncounter: boolean;
+  questChapter: number;
   questTitleKey: string;
   questDescKey: string;
+  questGuideKey: string;
   questProgress: number;
   questTarget: number;
   questReady: boolean;
   tongKim: TongKimState;
   loiDai: LoiDaiState;
+  dungeon: DungeonState;
   minimap: {
     width: number;
     height: number;
@@ -597,6 +797,7 @@ export interface HudSnapshot {
     enemies: { x: number; y: number; tier: EnemyTemplate['tier']; faction: 'enemy' | 'ally' }[];
     npcs: { x: number; y: number }[];
     encounter: { x: number; y: number } | null;
+    autoPathTarget: { x: number; y: number } | null;
   };
 }
 

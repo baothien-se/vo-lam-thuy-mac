@@ -12,12 +12,16 @@ import {
 import { WorldSimulation } from '../game/sim/engine';
 import type {
   AudioSettings,
+  DungeonDifficulty,
+  DungeonId,
   GameEvent,
+  GemKind,
   HudSnapshot,
   Locale,
   ManualId,
   MapId,
   MeridianId,
+  MountId,
   NpcRole,
   Rarity,
   SaveData,
@@ -25,7 +29,16 @@ import type {
 } from '../game/types';
 import { loadSavedLocale, saveLocale, t } from '../i18n';
 
-export type PanelId = 'inventory' | 'character' | 'manuals' | 'map' | 'settings' | null;
+export type PanelId =
+  | 'inventory'
+  | 'character'
+  | 'manuals'
+  | 'map'
+  | 'dungeon'
+  | 'mounts'
+  | 'market'
+  | 'settings'
+  | null;
 
 export interface ToastItem {
   id: number;
@@ -43,35 +56,53 @@ interface GameStoreState {
   activePanel: PanelId;
   activeNpc: NpcRole | null;
   activeEncounterId: string | null;
-  modeResult: 'tong_kim' | 'loi_dai' | null;
+  activeCutsceneId: string | null;
+  modeResult: 'tong_kim' | 'loi_dai' | 'dungeon' | null;
   toasts: ToastItem[];
   version: number;
 
   setLocale: (locale: Locale) => void;
   updateAudio: (partial: Partial<AudioSettings>) => void;
+  uploadCustomBgm: (file: File) => void;
+  clearCustomBgm: () => void;
   startNewGame: (name: string, sect: SectId) => void;
   continueSavedGame: () => void;
   syncHud: (events?: GameEvent[]) => void;
   setPanel: (panel: PanelId) => void;
   togglePanel: (panel: Exclude<PanelId, null>) => void;
   openNpc: (role: NpcRole | null) => void;
+  closeCutscene: () => void;
   interactNearby: () => void;
+  startQuestAutoPath: () => void;
   toggleAutoCombat: () => void;
+  toggleMount: () => void;
+  unlockOrSelectMount: (id: MountId) => void;
+  trainMount: (id: MountId) => void;
   usePotion: (kind: 'hp' | 'mp') => void;
   summonBoss: () => void;
   summonCompanion: () => void;
   travelToMap: (mapId: MapId) => void;
   enterTongKim: () => void;
   enterLoiDai: (tier: number) => void;
+  enterDungeon: (id: DungeonId, diff: DungeonDifficulty) => void;
   closeModeResult: (nextTier?: boolean) => void;
   equipItem: (id: string) => void;
   enhanceItem: (id: string) => void;
+  fuseHuyenTinh: (tier: 1 | 2 | 3 | 4) => void;
+  socketGem: (itemId: string, socketIdx: 0 | 1 | 2, gemIndex: number) => void;
+  unsocketGem: (itemId: string, socketIdx: 0 | 1 | 2) => void;
+  fuseGems: (kind: GemKind, tier: 1 | 2 | 3 | 4) => void;
+  reforgeEquipment: (itemId: string, mode: 'element' | 'stats') => void;
   salvageLow: (maxRarity?: Rarity) => void;
+  refreshMarket: (paid: boolean) => void;
+  buyMarketListing: (id: string) => void;
+  listItemOnMarket: (itemId: string) => void;
+  claimMarketSale: (listingId: string) => void;
   allocatePotential: (stat: 'sucManh' | 'thanPhap' | 'sinhKhi' | 'noiCong' | 'auto') => void;
   upgradeMeridian: (id: MeridianId) => void;
   equipManual: (slot: 0 | 1, id: ManualId | null) => void;
   unlockManualWithChanKhi: (id: ManualId) => void;
-  buyShopItem: (id: 'hp_potion' | 'mp_potion' | 'boss_token') => void;
+  buyShopItem: (id: 'hp_potion' | 'mp_potion' | 'boss_token' | 'dungeon_key' | 'ma_thao' | 'tay_luyen') => void;
   changeSect: (sect: SectId) => void;
   claimQuest: () => void;
   chooseEncounter: (idx: 0 | 1) => void;
@@ -91,7 +122,7 @@ function resolveThemeForSim(sim: WorldSimulation): void {
       e.faction === 'enemy' &&
       (e.tier === 'boss' || e.tier === 'tong_kim_general' || e.tier === 'loi_dai_master')
   );
-  if (hasBoss || map.mode === 'tong_kim' || map.mode === 'loi_dai') {
+  if (hasBoss || map.mode === 'tong_kim' || map.mode === 'loi_dai' || map.mode === 'dungeon') {
     audioManager.setTheme('battle');
   } else {
     audioManager.setTheme(map.theme);
@@ -114,6 +145,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activePanel: null,
   activeNpc: null,
   activeEncounterId: null,
+  activeCutsceneId: null,
   modeResult: null,
   toasts: [],
   version: 0,
@@ -130,9 +162,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     saveLocale(locale);
     set({ locale });
     const sim = get().sim;
-    if (sim) {
-      saveToStorage(sim.state.player, get().audioSettings, locale);
-    }
+    if (sim) saveToStorage(sim.state.player, get().audioSettings, locale);
   },
 
   updateAudio: (partial) => {
@@ -141,15 +171,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const updated = audioManager.getSettings();
     set({ audioSettings: updated });
     const sim = get().sim;
-    if (sim) {
-      saveToStorage(sim.state.player, updated, get().locale);
-    }
+    if (sim) saveToStorage(sim.state.player, updated, get().locale);
+  },
+
+  uploadCustomBgm: (file) => {
+    audioManager.setCustomBgmFile(file);
+    set({ audioSettings: audioManager.getSettings() });
+  },
+
+  clearCustomBgm: () => {
+    audioManager.clearCustomBgm();
+    set({ audioSettings: audioManager.getSettings() });
   },
 
   startNewGame: (name, sect) => {
     audioManager.unlock();
     audioManager.playUiScroll();
     const player = createInitialPlayer(name, sect);
+    player.seenCutscenes.push('ch1_intro');
     const sim = new WorldSimulation(player);
     resolveThemeForSim(sim);
     saveToStorage(player, get().audioSettings, get().locale);
@@ -160,10 +199,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activePanel: null,
       activeNpc: null,
       activeEncounterId: null,
+      activeCutsceneId: 'ch1_intro',
       modeResult: null,
       savedPreview: loadFromStorage(),
       version: get().version + 1,
     });
+    sim.state.paused = true;
   },
 
   continueSavedGame: () => {
@@ -180,20 +221,33 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activePanel: null,
       activeNpc: null,
       activeEncounterId: null,
+      activeCutsceneId: null,
       modeResult: null,
       version: get().version + 1,
     });
   },
 
   syncHud: (events = []) => {
-    const { sim, locale, pushToast, activePanel, activeNpc, activeEncounterId, modeResult } = get();
+    const {
+      sim,
+      locale,
+      pushToast,
+      activePanel,
+      activeNpc,
+      activeEncounterId,
+      activeCutsceneId,
+      modeResult,
+    } = get();
     if (!sim) return;
 
     resolveThemeForSim(sim);
 
-    // Pause simulation while modal is open
     sim.state.paused =
-      activePanel !== null || activeNpc !== null || activeEncounterId !== null || modeResult !== null;
+      activePanel !== null ||
+      activeNpc !== null ||
+      activeEncounterId !== null ||
+      activeCutsceneId !== null ||
+      modeResult !== null;
 
     if (events.length > 0) {
       audioManager.handleGameEvents(events);
@@ -209,6 +263,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         } else if (ev.type === 'encounter_open') {
           audioManager.playUiScroll();
           set({ activeEncounterId: ev.encounterId });
+        } else if (ev.type === 'cutscene_open') {
+          audioManager.playUiScroll();
+          set({ activeCutsceneId: ev.cutsceneId });
+        } else if (ev.type === 'npc_open') {
+          audioManager.playUiScroll();
+          set({ activeNpc: ev.role, activePanel: null });
+        } else if (ev.type === 'panel_open') {
+          audioManager.playUiScroll();
+          set({ activePanel: ev.panel, activeNpc: null });
         } else if (ev.type === 'mode_finish') {
           set({ modeResult: ev.mode });
           get().saveNow(true);
@@ -226,7 +289,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ activePanel: panel, activeNpc: null });
     const sim = get().sim;
     if (sim) {
-      sim.state.paused = panel !== null || get().activeEncounterId !== null || get().modeResult !== null;
+      sim.state.paused =
+        panel !== null ||
+        get().activeEncounterId !== null ||
+        get().activeCutsceneId !== null ||
+        get().modeResult !== null;
     }
   },
 
@@ -240,8 +307,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ activeNpc: role, activePanel: null });
     const sim = get().sim;
     if (sim) {
-      sim.state.paused = role !== null || get().activeEncounterId !== null || get().modeResult !== null;
+      sim.state.paused =
+        role !== null ||
+        get().activeEncounterId !== null ||
+        get().activeCutsceneId !== null ||
+        get().modeResult !== null;
     }
+  },
+
+  closeCutscene: () => {
+    audioManager.playUiClick();
+    set({ activeCutsceneId: null });
+    const sim = get().sim;
+    if (sim) sim.state.paused = false;
   },
 
   interactNearby: () => {
@@ -259,12 +337,55 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
   },
 
+  startQuestAutoPath: () => {
+    const sim = get().sim;
+    if (!sim) return;
+    audioManager.playUiClick();
+    const events: GameEvent[] = [];
+    sim.startQuestAutoPath(events);
+    set({ activePanel: null, activeNpc: null });
+    get().syncHud(events);
+  },
+
   toggleAutoCombat: () => {
     const sim = get().sim;
     if (!sim) return;
     audioManager.playUiClick();
     sim.state.player.autoCombat = !sim.state.player.autoCombat;
     set({ hud: sim.getHudSnapshot() });
+  },
+
+  toggleMount: () => {
+    const sim = get().sim;
+    if (!sim) return;
+    if (sim.toggleMount() || sim.state.player.activeMount) {
+      audioManager.playUiClick();
+      set({ hud: sim.getHudSnapshot() });
+    }
+  },
+
+  unlockOrSelectMount: (id) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.unlockOrSelectMount(id, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  trainMount: (id) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.trainMount(id, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
   },
 
   usePotion: (kind) => {
@@ -323,6 +444,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     sim.state.paused = false;
   },
 
+  enterDungeon: (id, diff) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.startDungeon(id, diff, events)) {
+      audioManager.playUiScroll();
+      resolveThemeForSim(sim);
+      set({ activePanel: null, activeNpc: null, modeResult: null, hud: sim.getHudSnapshot(), version: get().version + 1 });
+      sim.state.paused = false;
+    } else {
+      get().syncHud(events);
+    }
+  },
+
   closeModeResult: (nextTier) => {
     const sim = get().sim;
     if (!sim) return;
@@ -365,6 +500,64 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     get().saveNow(true);
   },
 
+  fuseHuyenTinh: (tier) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.fuseHuyenTinh(tier, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  socketGem: (itemId, socketIdx, gemIndex) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.socketGem(itemId, socketIdx, gemIndex, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  unsocketGem: (itemId, socketIdx) => {
+    const sim = get().sim;
+    if (!sim) return;
+    if (sim.unsocketGem(itemId, socketIdx)) {
+      audioManager.playUiClick();
+      set({ hud: sim.getHudSnapshot(), version: get().version + 1 });
+      get().saveNow(true);
+    }
+  },
+
+  fuseGems: (kind, tier) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.fuseGems(kind, tier, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  reforgeEquipment: (itemId, mode) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.reforgeEquipment(itemId, mode, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
   salvageLow: (maxRarity = 'rare') => {
     const { sim, locale, pushToast } = get();
     if (!sim) return;
@@ -378,6 +571,53 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       set({ hud: sim.getHudSnapshot(), version: get().version + 1 });
       get().saveNow(true);
     }
+  },
+
+  refreshMarket: (paid) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.refreshMarket(paid, events)) {
+      audioManager.playUiScroll();
+      set({ version: get().version + 1 });
+    }
+    get().syncHud(events);
+  },
+
+  buyMarketListing: (id) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.buyMarketListing(id, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  listItemOnMarket: (itemId) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.listItemOnMarket(itemId, events)) {
+      audioManager.playUiClick();
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  claimMarketSale: (listingId) => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.claimMarketSale(listingId, events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
   },
 
   allocatePotential: (stat) => {
@@ -508,6 +748,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activePanel: null,
       activeNpc: null,
       activeEncounterId: null,
+      activeCutsceneId: null,
       savedPreview: data,
       version: get().version + 1,
     });
@@ -525,6 +766,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activePanel: null,
       activeNpc: null,
       activeEncounterId: null,
+      activeCutsceneId: null,
       modeResult: null,
     });
   },

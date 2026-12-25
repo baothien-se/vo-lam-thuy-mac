@@ -98,4 +98,14 @@ export const BIOME_PALETTES: Record<MapDef['biome'], BiomePalette> = {
     ambientColor: '#c83e2b',
     ambientKind: 'petal',
   },
+  dungeon: {
+    bgBase: '#1d2829',
+    bgWash: '#141e1f',
+    gridInk: 'rgba(212, 175, 106, 0.08)',
+    rockFill: '#344142',
+    treeFill: '#243c39',
+    waterFill: '#255666',
+    ambientColor: '#f59e0b',
+    ambientKind: 'ember',
+  },
 };

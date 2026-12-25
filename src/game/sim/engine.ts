@@ -1,16 +1,22 @@
+import { DUNGEON_DIFF_MULT, DUNGEONS } from '../../data/dungeons';
 import { MANUALS } from '../../data/manuals';
 import { ENEMY_TEMPLATES, LOI_DAI_TIERS, MAPS } from '../../data/maps';
+import { MOUNTS } from '../../data/mounts';
 import { ENCOUNTERS, MERIDIANS, SHOP_ITEMS } from '../../data/progression';
 import { SECTS } from '../../data/sects';
 import type {
+  DungeonDifficulty,
+  DungeonId,
   EnemyEntity,
   EnemyTemplate,
   GameEvent,
+  GemKind,
   HudSnapshot,
   InputState,
   ManualId,
   MapId,
   MeridianId,
+  MountId,
   PlayerState,
   Rarity,
   SectId,
@@ -19,7 +25,17 @@ import type {
 } from '../types';
 import { resolveObstacleCollision, runPlayerAutoCombat, updateEnemyAI } from './ai';
 import { applyEnemyHitToPlayer, applyPlayerHitToEnemy, dist, nextUid } from './combat';
-import { attemptEnhance, generateEquipment, salvageItems, type EnhanceResult } from './loot';
+import {
+  attemptEnhance,
+  generateEquipment,
+  generateGem,
+  getEnhanceCost,
+  reforgeItemElement,
+  reforgeItemStats,
+  salvageItems,
+  type EnhanceResult,
+} from './loot';
+import { createInitialMarket, estimatePlayerSalePrice, generateMarketListings } from './market';
 import {
   advanceQuestProgress,
   claimActiveQuestReward,
@@ -27,6 +43,7 @@ import {
   grantPlayerExp,
   resolveEncounter,
   unlockManual,
+  unlockMount,
 } from './quests';
 import { executePlayerDash, executePlayerSkill } from './skills';
 import { computeDerivedStats, getAlignmentBranch, getRealmForLevel, hasManualEquipped } from './stats';
@@ -62,8 +79,11 @@ export class WorldSimulation {
       loot: [],
       encounterNode: null,
       activeEncounterId: null,
+      autoPath: null,
       tongKim: this.makeEmptyTongKim(),
       loiDai: { active: false, tier: 1, finished: false, victory: false },
+      dungeon: this.makeEmptyDungeon(),
+      market: createInitialMarket(player.level),
       paused: false,
     };
 
@@ -88,18 +108,34 @@ export class WorldSimulation {
     };
   }
 
+  private makeEmptyDungeon() {
+    return {
+      active: false,
+      dungeonId: 'bach_ho' as DungeonId,
+      difficulty: 'normal' as DungeonDifficulty,
+      floor: 1,
+      maxFloors: 3,
+      timeRemaining: 210,
+      finished: false,
+      victory: false,
+    };
+  }
+
   private createEnemyFromTemplate(
     tpl: EnemyTemplate,
     x: number,
     y: number,
     faction: 'enemy' | 'ally' = 'enemy',
-    levelOverride?: number
+    levelOverride?: number,
+    hpMult = 1,
+    atkMult = 1
   ): EnemyEntity {
     const scale = levelOverride ? Math.max(0.75, levelOverride / Math.max(1, tpl.level)) : 1;
     return {
       uid: nextUid('en'),
       templateId: tpl.id,
       nameKey: tpl.nameKey,
+      spriteKey: tpl.spriteKey,
       faction,
       tier: tpl.tier,
       sectStyle: tpl.sectStyle,
@@ -113,9 +149,9 @@ export class WorldSimulation {
       vy: 0,
       facing: Math.PI,
       radius: tpl.radius,
-      hp: Math.round(tpl.hp * scale),
-      maxHp: Math.round(tpl.hp * scale),
-      atk: Math.round(tpl.atk * scale),
+      hp: Math.round(tpl.hp * scale * hpMult),
+      maxHp: Math.round(tpl.hp * scale * hpMult),
+      atk: Math.round(tpl.atk * scale * atkMult),
       def: Math.round(tpl.def * scale),
       speed: tpl.speed,
       attackRange: tpl.attackRange,
@@ -123,7 +159,7 @@ export class WorldSimulation {
       maxPosture: tpl.maxPosture,
       staggerTimer: 0,
       attackCooldown: 0.7,
-      specialCooldown: 2.8,
+      specialCooldown: 2.6,
       mark: null,
       reactionCooldown: 0,
       statuses: [],
@@ -139,9 +175,9 @@ export class WorldSimulation {
   private randomFieldPosition(mapId: MapId): { x: number; y: number } {
     const map = MAPS[mapId];
     for (let i = 0; i < 12; i++) {
-      const x = 140 + Math.random() * (map.width - 280);
-      const y = 140 + Math.random() * (map.height - 280);
-      if (dist(x, y, this.state.player.x, this.state.player.y) > 280) {
+      const x = 160 + Math.random() * (map.width - 320);
+      const y = 160 + Math.random() * (map.height - 320);
+      if (dist(x, y, this.state.player.x, this.state.player.y) > 260) {
         return resolveObstacleCollision(x, y, 28, map);
       }
     }
@@ -177,10 +213,12 @@ export class WorldSimulation {
     this.state.loot = [];
     this.state.encounterNode = null;
     this.state.activeEncounterId = null;
+    this.state.autoPath = null;
     this.state.bossMeter = 0;
     this.state.bossActive = false;
     this.state.tongKim = this.makeEmptyTongKim();
     this.state.loiDai = { active: false, tier: 1, finished: false, victory: false };
+    this.state.dungeon = this.makeEmptyDungeon();
 
     if (map.safeZone) {
       p.hp = this.state.derived.maxHp;
@@ -189,6 +227,465 @@ export class WorldSimulation {
       this.populateInitialField();
     }
   }
+
+  // ==================== DUNGEONS (3 Classic Multi-Stage Gauntlets) ====================
+
+  startDungeon(dungeonId: DungeonId, difficulty: DungeonDifficulty, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    if (p.dungeonKeys <= 0) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    p.dungeonKeys -= 1;
+    const def = DUNGEONS[dungeonId];
+    this.switchMap('dungeon');
+    p.hp = this.state.derived.maxHp;
+    p.mp = this.state.derived.maxMp;
+    p.mounted = false;
+
+    this.state.dungeon = {
+      active: true,
+      dungeonId,
+      difficulty,
+      floor: 1,
+      maxFloors: def.floors,
+      timeRemaining: def.timeLimitSec,
+      finished: false,
+      victory: false,
+    };
+    this.spawnDungeonFloor();
+    return true;
+  }
+
+  private spawnDungeonFloor(): void {
+    const dg = this.state.dungeon;
+    const def = DUNGEONS[dg.dungeonId];
+    const mult = DUNGEON_DIFF_MULT[dg.difficulty];
+    const floorScale = 1 + (dg.floor - 1) * 0.25;
+    this.state.enemies = [];
+
+    if (dg.floor < dg.maxFloors) {
+      // Wave of guards + 1 Elite Warden
+      const count = 4 + dg.floor;
+      for (let i = 0; i < count; i++) {
+        const tplId = def.mobTemplateIds[i % def.mobTemplateIds.length];
+        const x = 620 + (i % 3) * 180 + (Math.random() - 0.5) * 40;
+        const y = 260 + Math.floor(i / 3) * 240 + (Math.random() - 0.5) * 40;
+        this.state.enemies.push(
+          this.createEnemyFromTemplate(
+            ENEMY_TEMPLATES[tplId],
+            x,
+            y,
+            'enemy',
+            undefined,
+            mult.hp * floorScale,
+            mult.atk * floorScale
+          )
+        );
+      }
+      this.state.enemies.push(
+        this.createEnemyFromTemplate(
+          ENEMY_TEMPLATES[def.eliteTemplateId],
+          1040,
+          480,
+          'enemy',
+          undefined,
+          mult.hp * floorScale,
+          mult.atk * floorScale
+        )
+      );
+    } else {
+      // Final Floor: Boss + 2 Elite Escorts
+      this.state.enemies.push(
+        this.createEnemyFromTemplate(
+          ENEMY_TEMPLATES[def.bossTemplateId],
+          980,
+          480,
+          'enemy',
+          undefined,
+          mult.hp * 1.15,
+          mult.atk * 1.1
+        )
+      );
+      this.state.enemies.push(
+        this.createEnemyFromTemplate(
+          ENEMY_TEMPLATES[def.mobTemplateIds[0]],
+          860,
+          300,
+          'enemy',
+          undefined,
+          mult.hp,
+          mult.atk
+        ),
+        this.createEnemyFromTemplate(
+          ENEMY_TEMPLATES[def.mobTemplateIds[def.mobTemplateIds.length - 1]],
+          860,
+          660,
+          'enemy',
+          undefined,
+          mult.hp,
+          mult.atk
+        )
+      );
+    }
+  }
+
+  private finishDungeon(victory: boolean, events: GameEvent[]): void {
+    const dg = this.state.dungeon;
+    if (dg.finished) return;
+    dg.active = false;
+    dg.finished = true;
+    dg.victory = victory;
+    const p = this.state.player;
+
+    if (victory) {
+      const def = DUNGEONS[dg.dungeonId];
+      const mult = DUNGEON_DIFF_MULT[dg.difficulty];
+      p.dungeonClears[dg.dungeonId] = (p.dungeonClears[dg.dungeonId] ?? 0) + 1;
+
+      const silver = Math.round((420 + def.minLevel * 24) * mult.reward);
+      const knb = Math.round(18 * mult.reward);
+      const tinhTier = mult.tinhTier;
+      const tinhCount = dg.difficulty === 'hell' ? 3 : 2;
+      const chanKhi = Math.round((150 + def.minLevel * 8) * mult.reward);
+      const maThao = dg.difficulty === 'hell' ? 8 : dg.difficulty === 'hard' ? 5 : 3;
+      const tayLuyenDa = dg.difficulty === 'hell' ? 4 : dg.difficulty === 'hard' ? 2 : 1;
+      const exp = Math.round((520 + def.minLevel * 32) * mult.reward);
+
+      const gemTier = (dg.difficulty === 'hell' ? 2 : 1) as 1 | 2;
+      const gem = generateGem(gemTier);
+      const rarity: Rarity =
+        dg.difficulty === 'hell' ? 'legendary' : dg.difficulty === 'hard' ? (Math.random() < 0.45 ? 'legendary' : 'epic') : 'epic';
+      const item = generateEquipment(Math.max(p.level, def.minLevel) + 1, rarity);
+
+      p.silver += silver;
+      p.knb += knb;
+      p.huyenTinhTiers[tinhTier - 1] += tinhCount;
+      p.huyenTinh = p.huyenTinhTiers[0];
+      p.chanKhi += chanKhi;
+      p.maThao += maThao;
+      p.tayLuyenDa += tayLuyenDa;
+      p.gems.push(gem);
+      if (p.inventory.length < 40) p.inventory.push(item);
+      grantPlayerExp(this.state, exp, events);
+
+      dg.rewards = {
+        silver,
+        knb,
+        tinhTier,
+        tinhCount,
+        chanKhi,
+        maThao,
+        tayLuyenDa,
+        exp,
+        gem,
+        item,
+      };
+      advanceQuestProgress(p, 'dungeon', 1);
+    }
+    events.push({ type: 'mode_finish', mode: 'dungeon' });
+  }
+
+  // ==================== QUEST AUTO-PATHING (Tự Động Tìm Đường) ====================
+
+  startQuestAutoPath(events: GameEvent[]): void {
+    const p = this.state.player;
+    const q = getActiveQuest(p);
+
+    // Trigger chapter cutscene first if unseen
+    if (q.cutsceneId && !p.seenCutscenes.includes(q.cutsceneId)) {
+      p.seenCutscenes.push(q.cutsceneId);
+      events.push({ type: 'cutscene_open', cutsceneId: q.cutsceneId });
+    }
+
+    // If quest ready to claim, go straight to Dã Tẩu in Ba Lăng Huyện
+    if (p.questProgress >= q.targetCount) {
+      if (this.state.mapId !== 'ba_lang') this.switchMap('ba_lang');
+      const daTau = MAPS.ba_lang.npcs.find((n) => n.role === 'da_tau')!;
+      if (p.activeMount) p.mounted = true;
+      this.state.autoPath = {
+        active: true,
+        targetMap: 'ba_lang',
+        targetX: daTau.x,
+        targetY: daTau.y + 42,
+        arriveAction: 'npc',
+        npcRole: 'da_tau',
+        guideKey: q.guideKey,
+      };
+      return;
+    }
+
+    if (q.type === 'dungeon') {
+      events.push({ type: 'panel_open', panel: 'dungeon' });
+      return;
+    }
+
+    if (q.type === 'tong_kim') {
+      this.startTongKim();
+      return;
+    }
+
+    if (q.type === 'loi_dai') {
+      this.startLoiDai(Math.max(1, p.loiDaiHighestTier + 1));
+      return;
+    }
+
+    if (q.targetNpc) {
+      if (this.state.mapId !== 'ba_lang') this.switchMap('ba_lang');
+      const npc = MAPS.ba_lang.npcs.find((n) => n.role === q.targetNpc) ?? MAPS.ba_lang.npcs[0];
+      if (p.activeMount) p.mounted = true;
+      this.state.autoPath = {
+        active: true,
+        targetMap: 'ba_lang',
+        targetX: npc.x,
+        targetY: npc.y + 42,
+        arriveAction: 'npc',
+        npcRole: npc.role,
+        guideKey: q.guideKey,
+      };
+      return;
+    }
+
+    const targetMap = q.targetMap ?? 'thanh_thanh';
+    if (this.state.mapId !== targetMap) {
+      this.switchMap(targetMap);
+    }
+    if (p.activeMount) p.mounted = true;
+
+    // Pick closest enemy or center of map
+    const targetEnemy =
+      this.state.enemies.find((e) => e.faction === 'enemy' && (q.type === 'boss' ? e.tier === 'boss' : true)) ??
+      this.state.enemies.find((e) => e.faction === 'enemy');
+
+    const map = MAPS[targetMap];
+    this.state.autoPath = {
+      active: true,
+      targetMap,
+      targetX: targetEnemy ? targetEnemy.x : map.width * 0.55,
+      targetY: targetEnemy ? targetEnemy.y : map.height * 0.5,
+      arriveAction: 'combat',
+      guideKey: q.guideKey,
+    };
+  }
+
+  // ==================== MOUNTS (Thú Cưỡi) ====================
+
+  toggleMount(): boolean {
+    const p = this.state.player;
+    if (!p.activeMount) return false;
+    p.mounted = !p.mounted;
+    return p.mounted;
+  }
+
+  unlockOrSelectMount(mountId: MountId, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    if (p.unlockedMounts.includes(mountId)) {
+      p.activeMount = mountId;
+      p.mounted = true;
+      this.state.derived = computeDerivedStats(p);
+      return true;
+    }
+    const def = MOUNTS[mountId];
+    if (def.unlockPriceSilver && p.silver < def.unlockPriceSilver) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    if (def.unlockPriceKnb && p.knb < def.unlockPriceKnb) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    if (def.unlockPriceSilver) p.silver -= def.unlockPriceSilver;
+    if (def.unlockPriceKnb) p.knb -= def.unlockPriceKnb;
+    unlockMount(p, mountId, events);
+    p.activeMount = mountId;
+    p.mounted = true;
+    this.state.derived = computeDerivedStats(p);
+    advanceQuestProgress(p, 'mount', 1);
+    return true;
+  }
+
+  trainMount(mountId: MountId, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    if (!p.unlockedMounts.includes(mountId)) return false;
+    const rank = p.mountRanks[mountId] ?? 1;
+    if (rank >= 10) return false;
+    const cost = rank * 3;
+    if (p.maThao < cost) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    p.maThao -= cost;
+    p.mountRanks[mountId] = rank + 1;
+    this.state.derived = computeDerivedStats(p);
+    events.push({ type: 'toast', key: 'toast.mountUpgraded', params: { rank: rank + 1 }, tone: 'gold' });
+    return true;
+  }
+
+  // ==================== DEEP WEAPON FORGE (Huyền Tinh, Gems, Reforge) ====================
+
+  fuseHuyenTinh(tier: 1 | 2 | 3 | 4, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const idx = tier - 1;
+    if (p.huyenTinhTiers[idx] < 3) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    p.huyenTinhTiers[idx] -= 3;
+    p.huyenTinhTiers[idx + 1] += 1;
+    p.huyenTinh = p.huyenTinhTiers[0];
+    events.push({ type: 'toast', key: 'toast.fuseSuccess', params: { tier: tier + 1 }, tone: 'gold' });
+    return true;
+  }
+
+  socketGem(itemId: string, socketIdx: 0 | 1 | 2, gemIndex: number, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const item =
+      Object.values(p.equipment).find((i) => i?.id === itemId) ??
+      p.inventory.find((i) => i.id === itemId);
+    const gem = p.gems[gemIndex];
+    if (!item || !gem) return false;
+    const prev = item.sockets[socketIdx];
+    item.sockets[socketIdx] = gem;
+    p.gems.splice(gemIndex, 1);
+    if (prev) p.gems.push(prev);
+    this.state.derived = computeDerivedStats(p);
+    advanceQuestProgress(p, 'gem', 1);
+    events.push({ type: 'toast', key: 'toast.gemSocketed', tone: 'success' });
+    return true;
+  }
+
+  unsocketGem(itemId: string, socketIdx: 0 | 1 | 2): boolean {
+    const p = this.state.player;
+    const item =
+      Object.values(p.equipment).find((i) => i?.id === itemId) ??
+      p.inventory.find((i) => i.id === itemId);
+    if (!item || !item.sockets[socketIdx]) return false;
+    p.gems.push(item.sockets[socketIdx]!);
+    item.sockets[socketIdx] = null;
+    this.state.derived = computeDerivedStats(p);
+    return true;
+  }
+
+  fuseGems(kind: GemKind, tier: 1 | 2 | 3 | 4, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const matchingIndices: number[] = [];
+    p.gems.forEach((g, idx) => {
+      if (g.kind === kind && g.tier === tier) matchingIndices.push(idx);
+    });
+    if (matchingIndices.length < 3) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    // Remove 3 from highest index down
+    for (let i = 2; i >= 0; i--) p.gems.splice(matchingIndices[i], 1);
+    p.gems.push({ kind, tier: (tier + 1) as 2 | 3 | 4 | 5 });
+    events.push({ type: 'toast', key: 'toast.gemSocketed', tone: 'gold' });
+    return true;
+  }
+
+  reforgeEquipment(itemId: string, mode: 'element' | 'stats', events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const item =
+      Object.values(p.equipment).find((i) => i?.id === itemId) ??
+      p.inventory.find((i) => i.id === itemId);
+    if (!item) return false;
+    const silverCost = mode === 'stats' ? 150 : 0;
+    if (p.tayLuyenDa < 1 || p.silver < silverCost) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    p.tayLuyenDa -= 1;
+    p.silver -= silverCost;
+    if (mode === 'element') reforgeItemElement(item);
+    else reforgeItemStats(item);
+    this.state.derived = computeDerivedStats(p);
+    events.push({ type: 'toast', key: 'toast.reforged', tone: 'gold' });
+    return true;
+  }
+
+  // ==================== MARKETPLACE (Chợ Giao Dịch & Đấu Giá) ====================
+
+  refreshMarket(paid: boolean, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    if (paid) {
+      if (p.silver < 80) {
+        events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+        return false;
+      }
+      p.silver -= 80;
+    }
+    this.state.market.listings = generateMarketListings(p.level);
+    return true;
+  }
+
+  buyMarketListing(listingId: string, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const listing = this.state.market.listings.find((l) => l.id === listingId && !l.sold);
+    if (!listing) return false;
+    if (listing.currency === 'silver' && p.silver < listing.price) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+    if (listing.currency === 'knb' && p.knb < listing.price) {
+      events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
+      return false;
+    }
+
+    if (listing.currency === 'silver') p.silver -= listing.price;
+    else p.knb -= listing.price;
+    listing.sold = true;
+
+    if (listing.kind === 'item' && listing.item && p.inventory.length < 40) {
+      p.inventory.push(listing.item);
+    } else if (listing.kind === 'gem' && listing.gem) {
+      p.gems.push(listing.gem);
+    } else if (listing.kind === 'tinh' && listing.tinhTier) {
+      p.huyenTinhTiers[listing.tinhTier - 1] += listing.amount ?? 1;
+      p.huyenTinh = p.huyenTinhTiers[0];
+    } else if (listing.kind === 'ma_thao') {
+      p.maThao += listing.amount ?? 1;
+    } else if (listing.kind === 'tay_luyen') {
+      p.tayLuyenDa += listing.amount ?? 1;
+    } else if (listing.kind === 'dungeon_key') {
+      p.dungeonKeys += listing.amount ?? 1;
+    }
+
+    advanceQuestProgress(p, 'market', 1);
+    events.push({ type: 'toast', key: 'toast.marketBought', tone: 'gold' });
+    return true;
+  }
+
+  listItemOnMarket(itemId: string, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const idx = p.inventory.findIndex((i) => i.id === itemId);
+    if (idx === -1) return false;
+    const item = p.inventory.splice(idx, 1)[0];
+    const est = estimatePlayerSalePrice(item);
+    this.state.market.playerListings.push({
+      id: nextUid('pl'),
+      item,
+      askPrice: est.price,
+      currency: est.currency,
+      remainingSec: 12,
+      sold: false,
+    });
+    advanceQuestProgress(p, 'market', 1);
+    events.push({ type: 'toast', key: 'toast.marketListed', tone: 'success' });
+    return true;
+  }
+
+  claimMarketSale(listingId: string, events: GameEvent[]): boolean {
+    const p = this.state.player;
+    const idx = this.state.market.playerListings.findIndex((l) => l.id === listingId && l.sold);
+    if (idx === -1) return false;
+    const l = this.state.market.playerListings.splice(idx, 1)[0];
+    if (l.currency === 'silver') p.silver += l.askPrice;
+    else p.knb += l.askPrice;
+    events.push({ type: 'toast', key: 'toast.marketClaimed', tone: 'gold' });
+    return true;
+  }
+
+  // ==================== TỐNG KIM & LÔI ĐÀI ====================
 
   startTongKim(): void {
     this.switchMap('tong_kim');
@@ -199,20 +696,19 @@ export class WorldSimulation {
     p.hp = this.state.derived.maxHp;
     p.mp = this.state.derived.maxMp;
     this.spawnTongKimWave();
-    // Spawn Jin Grand General in east camp
     this.state.enemies.push(
       this.createEnemyFromTemplate(
         ENEMY_TEMPLATES.jin_general,
         1720,
         550,
         'enemy',
-        Math.max(15, p.level + 2)
+        Math.max(18, p.level + 2)
       )
     );
   }
 
   private spawnTongKimWave(): void {
-    const lv = Math.max(10, this.state.player.level);
+    const lv = Math.max(12, this.state.player.level);
     const allies = this.state.enemies.filter((e) => e.faction === 'ally').length;
     const foes = this.state.enemies.filter((e) => e.faction === 'enemy' && e.tier !== 'tong_kim_general').length;
 
@@ -248,16 +744,18 @@ export class WorldSimulation {
     const p = this.state.player;
     p.hp = this.state.derived.maxHp;
     p.mp = this.state.derived.maxMp;
+    p.mounted = false;
     this.state.loiDai = { active: true, tier: clampedTier, finished: false, victory: false };
 
     const baseDef = LOI_DAI_TIERS[Math.min(LOI_DAI_TIERS.length - 1, clampedTier - 1)];
-    const extraScale = clampedTier > LOI_DAI_TIERS.length ? 1 + (clampedTier - LOI_DAI_TIERS.length) * 0.22 : 1;
+    const extraScale = clampedTier > LOI_DAI_TIERS.length ? 1 + (clampedTier - LOI_DAI_TIERS.length) * 0.25 : 1;
     const sectDef = SECTS[baseDef.sect];
 
     const master: EnemyEntity = {
       uid: nextUid('master'),
       templateId: `loi_dai_${clampedTier}`,
       nameKey: baseDef.nameKey,
+      spriteKey: `hero_${baseDef.sect}`,
       faction: 'enemy',
       tier: 'loi_dai_master',
       sectStyle: baseDef.sect,
@@ -269,18 +767,18 @@ export class WorldSimulation {
       vx: 0,
       vy: 0,
       facing: Math.PI,
-      radius: 26,
+      radius: 28,
       hp: Math.round(baseDef.hp * extraScale),
       maxHp: Math.round(baseDef.hp * extraScale),
       atk: Math.round(baseDef.atk * extraScale),
       def: Math.round(baseDef.def * extraScale),
-      speed: 162,
-      attackRange: sectDef.preferredRange > 140 ? 180 : 92,
+      speed: 168,
+      attackRange: sectDef.preferredRange > 140 ? 180 : 96,
       posture: 0,
       maxPosture: baseDef.maxPosture,
       staggerTimer: 0,
       attackCooldown: 0.9,
-      specialCooldown: 2.4,
+      specialCooldown: 2.3,
       mark: null,
       reactionCooldown: 0,
       statuses: [],
@@ -406,10 +904,13 @@ export class WorldSimulation {
       Object.values(p.equipment).find((i) => i?.id === itemId) ??
       p.inventory.find((i) => i.id === itemId);
     if (!target) return null;
-    const res = attemptEnhance(target, p.silver, p.huyenTinh);
+    const cost = getEnhanceCost(target.enhanceLevel);
+    const tierIdx = cost.tinhTier - 1;
+    const res = attemptEnhance(target, p.silver, p.huyenTinhTiers[tierIdx]);
     if (res.attempted) {
       p.silver -= res.silverSpent;
-      p.huyenTinh -= res.tinhSpent;
+      p.huyenTinhTiers[tierIdx] -= res.tinhSpent;
+      p.huyenTinh = p.huyenTinhTiers[0];
       this.state.derived = computeDerivedStats(p);
       advanceQuestProgress(p, 'enhance', 1);
     }
@@ -421,7 +922,8 @@ export class WorldSimulation {
     const res = salvageItems(p.inventory, maxRarity);
     p.inventory = res.kept;
     p.silver += res.silver;
-    p.huyenTinh += res.tinh;
+    p.huyenTinhTiers[0] += res.tinh;
+    p.huyenTinh = p.huyenTinhTiers[0];
     return { silver: res.silver, tinh: res.tinh, count: res.count };
   }
 
@@ -455,7 +957,7 @@ export class WorldSimulation {
     return unlockManual(p, manualId, events);
   }
 
-  buyShopItem(shopId: 'hp_potion' | 'mp_potion' | 'boss_token'): boolean {
+  buyShopItem(shopId: 'hp_potion' | 'mp_potion' | 'boss_token' | 'dungeon_key' | 'ma_thao' | 'tay_luyen'): boolean {
     const p = this.state.player;
     const item = SHOP_ITEMS.find((s) => s.id === shopId);
     if (!item) return false;
@@ -465,7 +967,10 @@ export class WorldSimulation {
     p.silver -= price;
     if (shopId === 'hp_potion') p.hpPotions += 1;
     else if (shopId === 'mp_potion') p.mpPotions += 1;
-    else p.bossTokens += 1;
+    else if (shopId === 'boss_token') p.bossTokens += 1;
+    else if (shopId === 'dungeon_key') p.dungeonKeys += 1;
+    else if (shopId === 'ma_thao') p.maThao += 1;
+    else p.tayLuyenDa += 1;
     return true;
   }
 
@@ -519,7 +1024,6 @@ export class WorldSimulation {
     p.chanKhi += enemy.chanKhiReward;
     advanceQuestProgress(p, 'kill', 1, { mapId: this.state.mapId });
 
-    // Silver drop
     if (enemy.silverReward > 0) {
       this.state.loot.push({
         uid: nextUid('lt'),
@@ -531,7 +1035,6 @@ export class WorldSimulation {
       });
     }
 
-    // Refine crystal drop
     if (enemy.tier !== 'normal' || Math.random() < 0.24) {
       const tinhAmt = enemy.tier === 'boss' ? 4 : enemy.tier === 'elite' || enemy.tier === 'bounty' ? 2 : 1;
       this.state.loot.push({
@@ -544,7 +1047,26 @@ export class WorldSimulation {
       });
     }
 
-    // Equipment drop
+    // Gem & Mã Thảo drops from Elites & Bosses
+    if (enemy.tier === 'boss' || (enemy.tier === 'elite' && Math.random() < 0.35)) {
+      this.state.loot.push({
+        uid: nextUid('lt'),
+        x: enemy.x + 22,
+        y: enemy.y - 12,
+        kind: 'gem',
+        gem: generateGem(enemy.tier === 'boss' && enemy.level >= 30 ? 2 : 1),
+        age: 0,
+      });
+      this.state.loot.push({
+        uid: nextUid('lt'),
+        x: enemy.x - 22,
+        y: enemy.y + 12,
+        kind: 'ma_thao',
+        amount: enemy.tier === 'boss' ? 3 : 1,
+        age: 0,
+      });
+    }
+
     const dropChance =
       enemy.tier === 'boss' || enemy.tier === 'bounty'
         ? 1.0
@@ -572,7 +1094,6 @@ export class WorldSimulation {
       events.push({ type: 'loot_drop', x: enemy.x, y: enemy.y, rarity, isGold: rarity === 'legendary' });
     }
 
-    // Manual drop from Boss
     if (enemy.dropManual && !p.unlockedManuals.includes(enemy.dropManual)) {
       this.state.loot.push({
         uid: nextUid('lt'),
@@ -585,11 +1106,11 @@ export class WorldSimulation {
       events.push({ type: 'loot_drop', x: enemy.x, y: enemy.y, rarity: 'legendary', isGold: true });
     }
 
-    // Map Boss Meter & Quest tracking
-    if (enemy.tier === 'boss') {
+    if (enemy.tier === 'boss' && map.mode === 'field') {
       this.state.bossActive = false;
       this.state.bossMeter = 0;
       p.statsTracked.bossKills += 1;
+      p.knb += 25;
       advanceQuestProgress(p, 'boss', 1, { bossId: enemy.templateId });
     } else if (map.mode === 'field' && !this.state.bossActive) {
       const gain = enemy.tier === 'elite' ? 18 : 6;
@@ -599,12 +1120,10 @@ export class WorldSimulation {
       }
     }
 
-    // Elite death can also count toward break quest if player struggles with timing
     if (enemy.tier === 'elite') {
       advanceQuestProgress(p, 'break', 1);
     }
 
-    // Tong-Kim scoring
     if (this.state.tongKim.active) {
       const meritGain =
         enemy.tier === 'tong_kim_general' ? 600 : enemy.tier === 'tong_kim_captain' ? 120 : 25;
@@ -616,7 +1135,6 @@ export class WorldSimulation {
       }
     }
 
-    // Loi Dai victory
     if (this.state.loiDai.active && enemy.tier === 'loi_dai_master') {
       this.finishLoiDai(true, events);
     }
@@ -641,15 +1159,17 @@ export class WorldSimulation {
               ? 'result.rank.hieu_uy'
               : 'result.rank.binh_si';
 
-    const silver = 220 + Math.round(tk.merit * 1.1);
+    const silver = 280 + Math.round(tk.merit * 1.15);
     const tinh = 2 + Math.floor(tk.merit / 160);
-    const chanKhi = 90 + Math.round(tk.merit * 0.35);
-    const exp = 260 + Math.round(tk.merit * 1.2);
+    const chanKhi = 110 + Math.round(tk.merit * 0.35);
+    const exp = 320 + Math.round(tk.merit * 1.25);
     const rewardRarity: Rarity = tk.merit >= 600 ? 'legendary' : tk.merit >= 260 ? 'epic' : 'rare';
     const item = generateEquipment(p.level + 1, rewardRarity);
 
     p.silver += silver;
-    p.huyenTinh += tinh;
+    p.knb += Math.round(15 + tk.merit / 40);
+    p.huyenTinhTiers[0] += tinh;
+    p.huyenTinh = p.huyenTinhTiers[0];
     p.chanKhi += chanKhi;
     grantPlayerExp(this.state, exp, events);
     if (p.inventory.length < 40) p.inventory.push(item);
@@ -672,7 +1192,9 @@ export class WorldSimulation {
       const def = LOI_DAI_TIERS[Math.min(LOI_DAI_TIERS.length - 1, ld.tier - 1)];
       p.loiDaiHighestTier = Math.max(p.loiDaiHighestTier, ld.tier);
       p.silver += def.rewardSilver;
-      p.huyenTinh += def.rewardTinh;
+      p.knb += 20 + ld.tier * 8;
+      p.huyenTinhTiers[0] += def.rewardTinh;
+      p.huyenTinh = p.huyenTinhTiers[0];
       p.chanKhi += def.rewardChanKhi;
       grantPlayerExp(this.state, def.rewardExp, events);
       const item = generateEquipment(p.level + 1, ld.tier >= 3 ? 'legendary' : 'epic');
@@ -701,7 +1223,17 @@ export class WorldSimulation {
 
     const clampedDt = Math.min(0.05, Math.max(0, rawDt));
 
-    // Real-time timers (slow-mo, hit-stop, flash, shake)
+    // Tick Marketplace consignment sales even while fighting
+    for (const pl of this.state.market.playerListings) {
+      if (!pl.sold) {
+        pl.remainingSec = Math.max(0, pl.remainingSec - clampedDt);
+        if (pl.remainingSec === 0) {
+          pl.sold = true;
+          events.push({ type: 'toast', key: 'market.claimSale', params: { price: pl.askPrice }, tone: 'gold' });
+        }
+      }
+    }
+
     if (this.state.cinematicFlashTimer > 0) {
       this.state.cinematicFlashTimer = Math.max(0, this.state.cinematicFlashTimer - clampedDt);
       if (this.state.cinematicFlashTimer === 0) this.state.cinematicCalloutKey = null;
@@ -725,7 +1257,6 @@ export class WorldSimulation {
     const map = MAPS[this.state.mapId];
     this.state.derived = computeDerivedStats(p);
 
-    // Cooldowns & buffs
     for (const slot of ['basic', 's1', 's2', 'ult'] as SkillSlot[]) {
       p.cooldowns[slot] = Math.max(0, p.cooldowns[slot] - dt);
     }
@@ -740,7 +1271,6 @@ export class WorldSimulation {
     if (p.companionCooldown > 0) p.companionCooldown = Math.max(0, p.companionCooldown - dt);
     if (p.manualOverrideTimer > 0) p.manualOverrideTimer = Math.max(0, p.manualOverrideTimer - dt);
 
-    // Dash charge recharge
     if (p.dashCharges < this.state.derived.maxDashCharges) {
       p.dashRechargeTimer += dt;
       if (p.dashRechargeTimer >= this.state.derived.dashCooldown) {
@@ -751,13 +1281,11 @@ export class WorldSimulation {
       p.dashRechargeTimer = 0;
     }
 
-    // Passive MP regen & safe zone HP regen
     p.mp = Math.min(this.state.derived.maxMp, p.mp + this.state.derived.mpRegen * dt);
     if (map.safeZone) {
       p.hp = Math.min(this.state.derived.maxHp, p.hp + this.state.derived.maxHp * 0.15 * dt);
     }
 
-    // Dịch Cân Kinh auto cleanse every 12s (restores small HP/shield)
     if (hasManualEquipped(p, 'dich_can')) {
       p.cleanseTimer += dt;
       if (p.cleanseTimer >= 12) {
@@ -766,7 +1294,6 @@ export class WorldSimulation {
       }
     }
 
-    // Manual override detection
     const hasManualInput =
       Math.hypot(input.moveX, input.moveY) > 0.1 ||
       input.basicHeld ||
@@ -778,9 +1305,12 @@ export class WorldSimulation {
 
     if (hasManualInput) {
       p.manualOverrideTimer = 1.2;
+      if (Math.hypot(input.moveX, input.moveY) > 0.1 || input.clickTarget !== null) {
+        this.state.autoPath = null;
+      }
     }
 
-    // Determine movement vector
+    // Movement vector (Manual > Auto-Path > Auto-Combat)
     let mx = input.moveX;
     let my = input.moveY;
     if (Math.hypot(mx, my) <= 0.05 && input.clickTarget) {
@@ -793,24 +1323,44 @@ export class WorldSimulation {
       }
     }
 
+    // Active Quest Auto-Pathing guidance
+    if (Math.hypot(mx, my) <= 0.05 && this.state.autoPath?.active) {
+      const ap = this.state.autoPath;
+      const dx = ap.targetX - p.x;
+      const dy = ap.targetY - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= 48) {
+        this.state.autoPath = null;
+        if (ap.arriveAction === 'npc' && ap.npcRole) {
+          events.push({ type: 'npc_open', role: ap.npcRole });
+        } else if (ap.arriveAction === 'combat') {
+          p.mounted = false;
+          p.autoCombat = true;
+        }
+      } else {
+        mx = dx / d;
+        my = dy / d;
+      }
+    }
+
     if (Math.hypot(mx, my) <= 0.05 && p.autoCombat && p.manualOverrideTimer <= 0) {
       const autoMove = runPlayerAutoCombat(this.state, dt, map, events);
       mx = autoMove.moveX;
       my = autoMove.moveY;
     }
 
-    // Handle Dash
     if (input.dashPressed) {
+      p.mounted = false;
       executePlayerDash(this.state, mx, my, events);
     }
 
-    // Move Player
+    const activeSpeed = p.mounted && p.activeMount ? this.state.derived.mountedSpeed : this.state.derived.moveSpeed;
+
     if (p.dashTimer > 0) {
       p.dashTimer = Math.max(0, p.dashTimer - dt);
-      const dashSpeed = 820;
       const next = resolveObstacleCollision(
-        p.x + p.dashDirX * dashSpeed * dt,
-        p.y + p.dashDirY * dashSpeed * dt,
+        p.x + p.dashDirX * 820 * dt,
+        p.y + p.dashDirY * 820 * dt,
         20,
         map
       );
@@ -821,8 +1371,8 @@ export class WorldSimulation {
       const nx = mx / (Math.hypot(mx, my) || 1);
       const ny = my / (Math.hypot(mx, my) || 1);
       const next = resolveObstacleCollision(
-        p.x + nx * this.state.derived.moveSpeed * mag * dt,
-        p.y + ny * this.state.derived.moveSpeed * mag * dt,
+        p.x + nx * activeSpeed * mag * dt,
+        p.y + ny * activeSpeed * mag * dt,
         20,
         map
       );
@@ -831,7 +1381,6 @@ export class WorldSimulation {
       p.facing = Math.atan2(ny, nx);
     }
 
-    // Aim angle (prefer nearest enemy if aiming not specified explicitly)
     const resolveAimAngle = (): number => {
       if (input.aimAngle !== null) return input.aimAngle;
       let nearest: EnemyEntity | null = null;
@@ -847,8 +1396,8 @@ export class WorldSimulation {
       return nearest ? Math.atan2(nearest.y - p.y, nearest.x - p.x) : p.facing;
     };
 
-    // Player Skills
-    if (!map.safeZone) {
+    if (!map.safeZone && (input.ultPressed || input.skill2Pressed || input.skill1Pressed || input.basicHeld)) {
+      p.mounted = false;
       const aim = resolveAimAngle();
       if (input.ultPressed) executePlayerSkill(this.state, 'ult', aim, events);
       if (input.skill2Pressed) executePlayerSkill(this.state, 's2', aim, events);
@@ -856,7 +1405,6 @@ export class WorldSimulation {
       if (input.basicHeld) executePlayerSkill(this.state, 'basic', aim, events);
     }
 
-    // Interact with Encounter node
     if (
       input.interactPressed &&
       this.state.encounterNode &&
@@ -866,11 +1414,10 @@ export class WorldSimulation {
       events.push({ type: 'encounter_open', encounterId: this.state.encounterNode.encounterId });
     }
 
-    // Track reactions & breaks into quests
     const reactionsBefore = p.statsTracked.reactions;
     const breaksBefore = p.statsTracked.breaks;
 
-    // Update Projectiles
+    // Projectiles
     for (let i = this.state.projectiles.length - 1; i >= 0; i--) {
       const proj = this.state.projectiles[i];
       proj.lifetime -= dt;
@@ -937,7 +1484,7 @@ export class WorldSimulation {
       if (remove) this.state.projectiles.splice(i, 1);
     }
 
-    // Update Hazard Zones
+    // Hazards
     for (let i = this.state.hazards.length - 1; i >= 0; i--) {
       const hz = this.state.hazards[i];
       hz.remaining -= dt;
@@ -968,46 +1515,50 @@ export class WorldSimulation {
       if (hz.remaining <= 0) this.state.hazards.splice(i, 1);
     }
 
-    // Update Enemies & Handle Deaths
+    // Enemies
     for (let i = this.state.enemies.length - 1; i >= 0; i--) {
       const e = this.state.enemies[i];
-      if (e.hp > 0) {
-        updateEnemyAI(this.state, e, dt, map, events);
-      }
+      if (e.hp > 0) updateEnemyAI(this.state, e, dt, map, events);
       if (e.hp <= 0) {
         this.handleEnemyDeath(e, events);
         this.state.enemies.splice(i, 1);
       }
     }
 
-    // Advance reaction & break quests from deltas
     const reactionDelta = p.statsTracked.reactions - reactionsBefore;
     if (reactionDelta > 0) advanceQuestProgress(p, 'reaction', reactionDelta);
     const breakDelta = p.statsTracked.breaks - breaksBefore;
     if (breakDelta > 0) advanceQuestProgress(p, 'break', breakDelta);
 
-    // Pickup nearby loot automatically (magnet radius 105px)
+    // Loot Magnet Pickup
     for (let i = this.state.loot.length - 1; i >= 0; i--) {
       const lt = this.state.loot[i];
       lt.age += dt;
       const d = dist(p.x, p.y, lt.x, lt.y);
-      if (d < 130 && d > 24) {
-        lt.x += ((p.x - lt.x) / d) * 320 * dt;
-        lt.y += ((p.y - lt.y) / d) * 320 * dt;
+      if (d < 140 && d > 24) {
+        lt.x += ((p.x - lt.x) / d) * 340 * dt;
+        lt.y += ((p.y - lt.y) / d) * 340 * dt;
       }
       if (d <= 36) {
         if (lt.kind === 'silver' && lt.amount) {
           p.silver += lt.amount;
           events.push({ type: 'loot_pickup', labelKey: 'hud.silver', amount: lt.amount });
         } else if (lt.kind === 'tinh' && lt.amount) {
-          p.huyenTinh += lt.amount;
+          p.huyenTinhTiers[0] += lt.amount;
+          p.huyenTinh = p.huyenTinhTiers[0];
           events.push({ type: 'loot_pickup', labelKey: 'hud.tinh', amount: lt.amount });
+        } else if (lt.kind === 'gem' && lt.gem) {
+          p.gems.push(lt.gem);
+          events.push({ type: 'loot_pickup', labelKey: `forge.gem.${lt.gem.kind}` });
+        } else if (lt.kind === 'ma_thao' && lt.amount) {
+          p.maThao += lt.amount;
+          events.push({ type: 'loot_pickup', labelKey: 'shop.ma_thao.name', amount: lt.amount });
         } else if (lt.kind === 'item' && lt.item) {
           if (p.inventory.length < 40) {
             p.inventory.push(lt.item);
             events.push({ type: 'loot_pickup', labelKey: lt.item.nameKey, rarity: lt.item.rarity });
           } else {
-            p.silver += 45;
+            p.silver += 55;
           }
         } else if (lt.kind === 'manual' && lt.manualId) {
           unlockManual(p, lt.manualId, events);
@@ -1018,7 +1569,7 @@ export class WorldSimulation {
       }
     }
 
-    // Field Map Spawning, Encounters & Demonic Bounty Hunter
+    // Field Spawning & Encounters
     if (map.mode === 'field') {
       this.state.mobSpawnTimer -= dt;
       const normalCount = this.state.enemies.filter((e) => e.faction === 'enemy' && e.tier !== 'boss').length;
@@ -1030,7 +1581,6 @@ export class WorldSimulation {
         this.state.enemies.push(this.createEnemyFromTemplate(ENEMY_TEMPLATES[id], pos.x, pos.y));
       }
 
-      // Dynamic Jianghu Encounters (Kỳ Ngộ)
       if (!this.state.encounterNode) {
         this.state.encounterSpawnTimer -= dt;
         if (this.state.encounterSpawnTimer <= 0) {
@@ -1051,20 +1601,37 @@ export class WorldSimulation {
         if (this.state.encounterNode.remaining <= 0) this.state.encounterNode = null;
       }
 
-      // Demonic Alignment Bounty Hunter (Bộ Khoái Truy Nã)
       if (getAlignmentBranch(p.alignment) === 'demonic') {
         this.state.bountyTimer -= dt;
         if (this.state.bountyTimer <= 0 && !this.state.enemies.some((e) => e.tier === 'bounty')) {
           this.state.bountyTimer = 90;
           const pos = this.randomFieldPosition(map.id);
-          const bh = this.createEnemyFromTemplate(ENEMY_TEMPLATES.bo_khoai, pos.x, pos.y, 'enemy', Math.max(5, p.level + 1));
+          const bh = this.createEnemyFromTemplate(ENEMY_TEMPLATES.bo_khoai, pos.x, pos.y, 'enemy', Math.max(8, p.level + 1));
           this.state.enemies.push(bh);
           events.push({ type: 'toast', key: 'toast.bountySpawned', tone: 'danger' });
         }
       }
     }
 
-    // Tong-Kim Match Tick
+    // Dungeon Multi-Floor Tick
+    if (this.state.dungeon.active) {
+      const dg = this.state.dungeon;
+      dg.timeRemaining = Math.max(0, dg.timeRemaining - dt);
+      const remainingEnemies = this.state.enemies.filter((e) => e.faction === 'enemy' && e.hp > 0).length;
+      if (remainingEnemies === 0) {
+        if (dg.floor < dg.maxFloors) {
+          dg.floor += 1;
+          p.hp = Math.min(this.state.derived.maxHp, p.hp + Math.round(this.state.derived.maxHp * 0.35));
+          this.spawnDungeonFloor();
+        } else {
+          this.finishDungeon(true, events);
+        }
+      } else if (dg.timeRemaining <= 0) {
+        this.finishDungeon(false, events);
+      }
+    }
+
+    // Tong-Kim Tick
     if (this.state.tongKim.active) {
       const tk = this.state.tongKim;
       tk.timeRemaining = Math.max(0, tk.timeRemaining - dt);
@@ -1073,7 +1640,6 @@ export class WorldSimulation {
         tk.waveTimer = 14;
         this.spawnTongKimWave();
       }
-      // Center Flag (1000, 550) capture
       if (dist(p.x, p.y, 1000, 550) <= 130) {
         tk.flagProgress = Math.min(100, tk.flagProgress + 22 * dt);
         if (tk.flagProgress >= 60) tk.flagOwner = 'song';
@@ -1091,12 +1657,15 @@ export class WorldSimulation {
       }
     }
 
-    // Player Death Handling
+    // Death Handling
     if (p.hp <= 0) {
       events.push({ type: 'player_death' });
       if (this.state.loiDai.active) {
         p.hp = this.state.derived.maxHp;
         this.finishLoiDai(false, events);
+      } else if (this.state.dungeon.active) {
+        p.hp = this.state.derived.maxHp;
+        this.finishDungeon(false, events);
       } else if (this.state.tongKim.active) {
         p.hp = this.state.derived.maxHp;
         p.mp = this.state.derived.maxMp;
@@ -1108,7 +1677,6 @@ export class WorldSimulation {
       }
     }
 
-    // Smooth Camera Follow
     const lerp = Math.min(1, clampedDt * 8.5);
     this.state.cameraX += (p.x - this.state.cameraX) * lerp;
     this.state.cameraY += (p.y - this.state.cameraY) * lerp;
@@ -1151,8 +1719,11 @@ export class WorldSimulation {
       maxMp: d.maxMp,
       shield: Math.round(p.shield),
       silver: p.silver,
-      huyenTinh: p.huyenTinh,
+      knb: p.knb,
+      huyenTinh: p.huyenTinhTiers[0],
       chanKhi: p.chanKhi,
+      maThao: p.maThao,
+      dungeonKeys: p.dungeonKeys,
       hpPotions: p.hpPotions,
       mpPotions: p.mpPotions,
       bossTokens: p.bossTokens,
@@ -1163,6 +1734,10 @@ export class WorldSimulation {
       mapId: this.state.mapId,
       safeZone: map.safeZone,
       bossMeter: Math.round(this.state.bossMeter),
+      activeMount: p.activeMount,
+      mounted: p.mounted,
+      autoPathActive: Boolean(this.state.autoPath?.active),
+      autoPathGuideKey: this.state.autoPath?.guideKey ?? null,
       cooldowns: { ...p.cooldowns },
       maxCooldowns: {
         basic: sect.skills.basic.cooldown / d.attackSpeed,
@@ -1180,6 +1755,7 @@ export class WorldSimulation {
       activeBoss: boss
         ? {
             nameKey: boss.nameKey,
+            spriteKey: boss.spriteKey,
             element: boss.element,
             hp: Math.round(boss.hp),
             maxHp: boss.maxHp,
@@ -1191,13 +1767,16 @@ export class WorldSimulation {
         : null,
       nearbyNpc,
       nearbyEncounter,
+      questChapter: q.chapter,
       questTitleKey: q.titleKey,
       questDescKey: q.descKey,
+      questGuideKey: q.guideKey,
       questProgress: p.questProgress,
       questTarget: q.targetCount,
       questReady: p.questProgress >= q.targetCount,
       tongKim: { ...this.state.tongKim },
       loiDai: { ...this.state.loiDai },
+      dungeon: { ...this.state.dungeon },
       minimap: {
         width: map.width,
         height: map.height,
@@ -1207,6 +1786,9 @@ export class WorldSimulation {
         npcs: map.npcs.map((n) => ({ x: n.x, y: n.y })),
         encounter: this.state.encounterNode
           ? { x: this.state.encounterNode.x, y: this.state.encounterNode.y }
+          : null,
+        autoPathTarget: this.state.autoPath?.active
+          ? { x: this.state.autoPath.targetX, y: this.state.autoPath.targetY }
           : null,
       },
     };

@@ -14,6 +14,8 @@ export const SECTS: Record<SectId, SectDef> = {
     baseDef: 22,
     baseSpeed: 215,
     weaponStyle: 'staff',
+    defaultWeaponArt: 'kim_long_truong',
+    heroSprite: 'assets/heroes/thieu_lam.webp',
     suggestedPotential: { sucManh: 2, thanPhap: 1, sinhKhi: 2, noiCong: 0 },
     skills: {
       basic: {
@@ -88,6 +90,8 @@ export const SECTS: Record<SectId, SectDef> = {
     baseDef: 12,
     baseSpeed: 245,
     weaponStyle: 'darts',
+    defaultWeaponArt: 'bao_vu_am_khi',
+    heroSprite: 'assets/heroes/duong_mon.webp',
     suggestedPotential: { sucManh: 2, thanPhap: 2, sinhKhi: 0, noiCong: 1 },
     skills: {
       basic: {
@@ -161,6 +165,8 @@ export const SECTS: Record<SectId, SectDef> = {
     baseDef: 16,
     baseSpeed: 230,
     weaponStyle: 'sword_frost',
+    defaultWeaponArt: 'bang_phach_kiem',
+    heroSprite: 'assets/heroes/nga_mi.webp',
     suggestedPotential: { sucManh: 1, thanPhap: 1, sinhKhi: 1, noiCong: 2 },
     skills: {
       basic: {
@@ -236,6 +242,8 @@ export const SECTS: Record<SectId, SectDef> = {
     baseDef: 14,
     baseSpeed: 238,
     weaponStyle: 'palm_fire',
+    defaultWeaponArt: 'da_cau_bong',
+    heroSprite: 'assets/heroes/cai_bang.webp',
     suggestedPotential: { sucManh: 3, thanPhap: 1, sinhKhi: 1, noiCong: 0 },
     skills: {
       basic: {
@@ -309,6 +317,8 @@ export const SECTS: Record<SectId, SectDef> = {
     baseDef: 18,
     baseSpeed: 226,
     weaponStyle: 'sword_taichi',
+    defaultWeaponArt: 'thai_cuc_kiem',
+    heroSprite: 'assets/heroes/vo_dang.webp',
     suggestedPotential: { sucManh: 1, thanPhap: 1, sinhKhi: 1, noiCong: 2 },
     skills: {
       basic: {

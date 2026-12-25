@@ -48,6 +48,14 @@ export function Minimap({ data, onClick }: { data: HudSnapshot['minimap']; onCli
         />
       )}
 
+      {/* Auto-Path Destination */}
+      {data.autoPathTarget && (
+        <span
+          className="absolute w-2.5 h-2.5 rounded-full border-2 border-amber-300 animate-pulse -translate-x-1/2 -translate-y-1/2"
+          style={{ left: data.autoPathTarget.x * sx, top: data.autoPathTarget.y * sy }}
+        />
+      )}
+
       {/* Player dot */}
       <span
         className="absolute w-2.5 h-2.5 rounded-full bg-emerald-300 ring-2 ring-white -translate-x-1/2 -translate-y-1/2"

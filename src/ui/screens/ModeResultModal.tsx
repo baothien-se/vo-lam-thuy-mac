@@ -45,6 +45,48 @@ export function ModeResultModal() {
     );
   }
 
+  if (modeResult === 'dungeon') {
+    const dg = hud.dungeon;
+    return (
+      <PanelShell
+        title={t(locale, dg.victory ? 'dungeon.victory' : 'dungeon.defeat')}
+        onClose={() => closeModeResult(false)}
+        maxWidth="max-w-md"
+      >
+        <div className="text-center space-y-3">
+          <Trophy className={`w-10 h-10 mx-auto ${dg.victory ? 'text-amber-400' : 'text-stone-500'}`} />
+          {dg.rewards && (
+            <div className="ink-paper-card rounded-xl p-3 text-xs text-emerald-300 space-y-1">
+              <div>
+                EXP +{dg.rewards.exp} • 🪙 +{dg.rewards.silver} • 💎 +{dg.rewards.knb} • ☯ +{dg.rewards.chanKhi}
+              </div>
+              <div>
+                ✦ {t(locale, 'forge.tinhTier', { tier: dg.rewards.tinhTier })} ×{dg.rewards.tinhCount} • 🌿 +{dg.rewards.maThao} • 🪨 +{dg.rewards.tayLuyenDa}
+              </div>
+              {dg.rewards.gem && (
+                <div className="text-sky-300 font-bold">
+                  + 💎 {t(locale, `forge.gem.${dg.rewards.gem.kind}`)} Lv.{dg.rewards.gem.tier}
+                </div>
+              )}
+              {dg.rewards.item && (
+                <div className="text-amber-300 font-bold">
+                  + {t(locale, dg.rewards.item.nameKey)} ({t(locale, `rarity.${dg.rewards.item.rarity}`)})
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => closeModeResult(false)}
+            className="seal-btn w-full py-2.5 rounded-xl text-sm font-bold text-amber-50 cursor-pointer"
+          >
+            {t(locale, 'result.backToHub')}
+          </button>
+        </div>
+      </PanelShell>
+    );
+  }
+
   const ld = hud.loiDai;
   return (
     <PanelShell

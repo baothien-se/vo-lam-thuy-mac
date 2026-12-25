@@ -15,7 +15,10 @@ export function SettingsPanel() {
   const exportSaveJson = useGameStore((s) => s.exportSaveJson);
   const importSaveJson = useGameStore((s) => s.importSaveJson);
   const resetCharacter = useGameStore((s) => s.resetCharacter);
+  const uploadCustomBgm = useGameStore((s) => s.uploadCustomBgm);
+  const clearCustomBgm = useGameStore((s) => s.clearCustomBgm);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const mp3Ref = useRef<HTMLInputElement | null>(null);
 
   const handleExport = () => {
     const json = exportSaveJson();
@@ -106,6 +109,43 @@ export function SettingsPanel() {
           />
           {t(locale, 'panel.settings.mute')}
         </label>
+
+        {/* Custom User MP3 Upload */}
+        <div className="pt-2 border-t border-amber-300/15 flex flex-wrap items-center justify-between gap-2">
+          {audio.customBgmName ? (
+            <>
+              <span className="text-[11px] text-emerald-300 truncate">
+                🎵 {t(locale, 'audio.customActive', { name: audio.customBgmName })}
+              </span>
+              <button
+                type="button"
+                onClick={() => clearCustomBgm()}
+                className="px-2.5 py-1 rounded bg-stone-800 text-[11px] text-amber-200 cursor-pointer"
+              >
+                {t(locale, 'audio.clearCustom')}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => mp3Ref.current?.click()}
+              className="w-full py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 border border-amber-300/30 text-xs font-bold text-amber-200 cursor-pointer"
+            >
+              🎵 {t(locale, 'audio.customBgm')}
+            </button>
+          )}
+          <input
+            ref={mp3Ref}
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) uploadCustomBgm(f);
+              e.target.value = '';
+            }}
+          />
+        </div>
       </div>
 
       {/* Save / Export / Import */}

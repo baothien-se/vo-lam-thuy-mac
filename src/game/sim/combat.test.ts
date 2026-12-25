@@ -37,6 +37,7 @@ function makeTestWorld(sect: 'cai_bang' | 'thieu_lam' | 'vo_dang' = 'cai_bang'):
     loot: [],
     encounterNode: null,
     activeEncounterId: null,
+    autoPath: null,
     tongKim: {
       active: false,
       timeRemaining: 180,
@@ -51,6 +52,8 @@ function makeTestWorld(sect: 'cai_bang' | 'thieu_lam' | 'vo_dang' = 'cai_bang'):
       finished: false,
     },
     loiDai: { active: false, tier: 1, finished: false, victory: false },
+    dungeon: { active: false, dungeonId: 'bach_ho', difficulty: 'normal', floor: 1, maxFloors: 3, timeRemaining: 210, finished: false, victory: false },
+    market: { listings: [], playerListings: [], refreshCooldown: 0 },
     paused: false,
   };
 }
@@ -60,6 +63,7 @@ function makeDummyBoss(x = 560, y = 500): EnemyEntity {
     uid: 'boss_1',
     templateId: 'boss_hac_phong',
     nameKey: 'enemy.boss_hac_phong',
+    spriteKey: 'boss_hac_phong',
     faction: 'enemy',
     tier: 'boss',
     element: 'moc',

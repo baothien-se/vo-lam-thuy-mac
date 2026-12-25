@@ -1,24 +1,25 @@
 import { MAPS } from '../../data/maps';
 import { MERIDIANS } from '../../data/progression';
 import { SECTS } from '../../data/sects';
-import type { AudioSettings, Locale, MeridianId, PlayerState, SaveData, SectId } from '../types';
+import type { AudioSettings, Locale, MeridianId, MountId, PlayerState, SaveData, SectId } from '../types';
 import { GENERATED_BY_MAP } from '../sim/elements';
-import { generateEquipment } from '../sim/loot';
+import { generateEquipment, generateGem } from '../sim/loot';
 import { computeDerivedStats } from '../sim/stats';
 
 export const SAVE_KEY = 'volam_thuymac_save_v1';
 export const BACKUP_CORRUPT_KEY = 'volam_thuymac_save_corrupt_backup';
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   master: 0.78,
-  bgm: 0.52,
+  bgm: 0.55,
   sfx: 0.85,
   muted: false,
 };
 
 export function expForLevel(level: number): number {
-  return Math.round(120 * Math.pow(level, 1.48));
+  // Steeper Lv 1..60 progression curve so leveling & gearing genuinely feel rewarding
+  return Math.round(160 * Math.pow(level, 1.62));
 }
 
 export function createInitialPlayer(name: string, sect: SectId): PlayerState {
@@ -26,8 +27,8 @@ export function createInitialPlayer(name: string, sect: SectId): PlayerState {
   const meridians = {} as Record<MeridianId, number>;
   for (const m of MERIDIANS) meridians[m.id] = 0;
 
-  // Give starter weapon (matching sect element) and starter robe (generating sect element so player sees Kích Ẩn right away!)
   const starterWeapon = generateEquipment(1, 'fine', 'vu_khi', sectDef.element, () => 0.35);
+  starterWeapon.weaponArt = sectDef.defaultWeaponArt;
   const starterRobe = generateEquipment(
     1,
     'common',
@@ -35,6 +36,14 @@ export function createInitialPlayer(name: string, sect: SectId): PlayerState {
     GENERATED_BY_MAP[sectDef.element],
     () => 0.55
   );
+
+  const mountRanks: Record<MountId, number> = {
+    bach_long: 1,
+    xich_tho: 1,
+    o_van: 1,
+    ky_lan: 1,
+    hoa_phung: 1,
+  };
 
   const player: PlayerState = {
     name: name.trim() || 'Lệnh Hồ Phong',
@@ -48,11 +57,16 @@ export function createInitialPlayer(name: string, sect: SectId): PlayerState {
     x: MAPS.ba_lang.spawnX,
     y: MAPS.ba_lang.spawnY,
     facing: 0,
-    silver: 260,
-    huyenTinh: 4,
-    chanKhi: 60,
-    hpPotions: 5,
-    mpPotions: 5,
+    silver: 360,
+    knb: 40,
+    huyenTinh: 5,
+    huyenTinhTiers: [5, 1, 0, 0, 0],
+    tayLuyenDa: 3,
+    maThao: 4,
+    dungeonKeys: 3,
+    chanKhi: 80,
+    hpPotions: 6,
+    mpPotions: 6,
     bossTokens: 1,
     alignment: 0,
     unspentPotential: 5,
@@ -63,6 +77,11 @@ export function createInitialPlayer(name: string, sect: SectId): PlayerState {
       y_phuc: starterRobe,
     },
     inventory: [],
+    gems: [generateGem(1, 'ruby', () => 0.2), generateGem(1, 'jade', () => 0.2)],
+    unlockedMounts: [],
+    activeMount: null,
+    mounted: false,
+    mountRanks,
     unlockedManuals: [],
     equippedManuals: [null, null],
     cooldowns: { basic: 0, s1: 0, s2: 0, ult: 0 },
@@ -85,8 +104,10 @@ export function createInitialPlayer(name: string, sect: SectId): PlayerState {
     questIndex: 0,
     questProgress: 0,
     repeatableQuestCount: 0,
+    seenCutscenes: [],
     loiDaiHighestTier: 0,
     tongKimBestMerit: 0,
+    dungeonClears: { bach_ho: 0, tieu_dao: 0, tang_kiem: 0 },
     statsTracked: {
       kills: 0,
       reactions: 0,
@@ -117,6 +138,13 @@ export function serializeSave(player: PlayerState, audio: AudioSettings, locale:
 const VALID_SECTS = new Set<SectId>(['thieu_lam', 'duong_mon', 'nga_mi', 'cai_bang', 'vo_dang']);
 const VALID_LOCALES = new Set<Locale>(['vi', 'en', 'zh']);
 
+function sanitizeItemSockets(item: NonNullable<PlayerState['equipment']['vu_khi']>) {
+  if (!Array.isArray(item.sockets) || item.sockets.length !== 3) {
+    item.sockets = [null, null, null];
+  }
+  return item;
+}
+
 export function validateAndMigrateSave(
   raw: string
 ): { ok: true; data: SaveData } | { ok: false; error: string } {
@@ -134,20 +162,50 @@ export function validateAndMigrateSave(
     }
 
     const base = createInitialPlayer(typeof p.name === 'string' ? p.name : 'Hiệp Khách', p.sect);
+    const tiers: [number, number, number, number, number] =
+      Array.isArray(p.huyenTinhTiers) && p.huyenTinhTiers.length === 5
+        ? [
+            Math.max(0, Math.floor(Number(p.huyenTinhTiers[0] ?? 0))),
+            Math.max(0, Math.floor(Number(p.huyenTinhTiers[1] ?? 0))),
+            Math.max(0, Math.floor(Number(p.huyenTinhTiers[2] ?? 0))),
+            Math.max(0, Math.floor(Number(p.huyenTinhTiers[3] ?? 0))),
+            Math.max(0, Math.floor(Number(p.huyenTinhTiers[4] ?? 0))),
+          ]
+        : [Math.max(0, Math.floor(Number(p.huyenTinh ?? base.huyenTinh))), 1, 0, 0, 0];
+
+    const equipment = p.equipment ?? base.equipment;
+    for (const key of Object.keys(equipment) as (keyof typeof equipment)[]) {
+      const it = equipment[key];
+      if (it) sanitizeItemSockets(it);
+    }
+    const inventory = Array.isArray(p.inventory)
+      ? p.inventory.slice(0, 40).map((it) => sanitizeItemSockets(it))
+      : [];
+
     const mergedPlayer: PlayerState = {
       ...base,
       ...p,
-      level: Math.max(1, Math.floor(p.level)),
+      level: Math.min(60, Math.max(1, Math.floor(p.level))),
       exp: Math.max(0, Number(p.exp ?? 0)),
-      expToNext: expForLevel(Math.max(1, Math.floor(p.level))),
+      expToNext: expForLevel(Math.min(60, Math.max(1, Math.floor(p.level)))),
       silver: Math.max(0, Math.floor(Number(p.silver ?? base.silver))),
-      huyenTinh: Math.max(0, Math.floor(Number(p.huyenTinh ?? base.huyenTinh))),
+      knb: Math.max(0, Math.floor(Number(p.knb ?? base.knb))),
+      huyenTinh: tiers[0],
+      huyenTinhTiers: tiers,
+      tayLuyenDa: Math.max(0, Math.floor(Number(p.tayLuyenDa ?? base.tayLuyenDa))),
+      maThao: Math.max(0, Math.floor(Number(p.maThao ?? base.maThao))),
+      dungeonKeys: Math.max(0, Math.floor(Number(p.dungeonKeys ?? base.dungeonKeys))),
       chanKhi: Math.max(0, Math.floor(Number(p.chanKhi ?? base.chanKhi))),
       alignment: Math.max(-100, Math.min(100, Number(p.alignment ?? 0))),
       meridians: { ...base.meridians, ...(p.meridians ?? {}) },
       potential: { ...base.potential, ...(p.potential ?? {}) },
-      equipment: p.equipment ?? base.equipment,
-      inventory: Array.isArray(p.inventory) ? p.inventory.slice(0, 40) : [],
+      mountRanks: { ...base.mountRanks, ...(p.mountRanks ?? {}) },
+      dungeonClears: { ...base.dungeonClears, ...(p.dungeonClears ?? {}) },
+      equipment,
+      inventory,
+      gems: Array.isArray(p.gems) ? p.gems : base.gems,
+      unlockedMounts: Array.isArray(p.unlockedMounts) ? p.unlockedMounts : base.unlockedMounts,
+      seenCutscenes: Array.isArray(p.seenCutscenes) ? p.seenCutscenes : [],
       unlockedManuals: Array.isArray(p.unlockedManuals) ? p.unlockedManuals : [],
       equippedManuals:
         Array.isArray(p.equippedManuals) && p.equippedManuals.length === 2
@@ -156,7 +214,11 @@ export function validateAndMigrateSave(
       cooldowns: { basic: 0, s1: 0, s2: 0, ult: 0 },
       statsTracked: { ...base.statsTracked, ...(p.statsTracked ?? {}) },
       currentMap:
-        p.currentMap && p.currentMap in MAPS && p.currentMap !== 'tong_kim' && p.currentMap !== 'loi_dai'
+        p.currentMap &&
+        p.currentMap in MAPS &&
+        p.currentMap !== 'tong_kim' &&
+        p.currentMap !== 'loi_dai' &&
+        p.currentMap !== 'dungeon'
           ? p.currentMap
           : 'ba_lang',
     };

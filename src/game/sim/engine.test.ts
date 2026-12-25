@@ -94,4 +94,46 @@ describe('WorldSimulation — Field Bosses, Auto-Combat, Tống Kim, Lôi Đài 
     expect(sim.summonCompanion(events)).toBe(true);
     expect(sim.state.enemies.some((e) => e.templateId === 'dong_hanh' && e.faction === 'ally')).toBe(true);
   });
+
+  it('supports v2.0 Dungeons, Mounts, Deep Forge (Fuse/Gem/Reforge), Marketplace and Quest Auto-Pathing', () => {
+    const sim = new WorldSimulation(createInitialPlayer('DaiHiep', 'cai_bang'));
+    const events: GameEvent[] = [];
+
+    // Quest Auto-Path switches to Thanh Thanh and sets glowing path
+    sim.startQuestAutoPath(events);
+    expect(sim.state.mapId).toBe('thanh_thanh');
+    expect(sim.state.autoPath?.active).toBe(true);
+
+    // Mount unlock & train
+    sim.state.player.silver = 5000;
+    sim.state.player.maThao = 10;
+    expect(sim.unlockOrSelectMount('bach_long', events)).toBe(true);
+    expect(sim.state.player.mounted).toBe(true);
+    expect(sim.trainMount('bach_long', events)).toBe(true);
+    expect(sim.state.player.mountRanks.bach_long).toBe(2);
+
+    // Deep Forge: fuse Huyền Tinh, socket Gem, reforge Element
+    sim.state.player.huyenTinhTiers[0] = 6;
+    expect(sim.fuseHuyenTinh(1, events)).toBe(true);
+    expect(sim.state.player.huyenTinhTiers[1]).toBe(2);
+    const weapon = sim.state.player.equipment.vu_khi!;
+    expect(sim.socketGem(weapon.id, 0, 0, events)).toBe(true);
+    expect(weapon.sockets[0]).not.toBeNull();
+    const prevElem = weapon.element;
+    expect(sim.reforgeEquipment(weapon.id, 'element', events)).toBe(true);
+    expect(weapon.element).not.toBe(prevElem);
+
+    // Marketplace buy & consign
+    const firstListing = sim.state.market.listings.find((l) => l.currency === 'silver')!;
+    expect(sim.buyMarketListing(firstListing.id, events)).toBe(true);
+    expect(firstListing.sold).toBe(true);
+
+    // 3-Floor Dungeon progression
+    expect(sim.startDungeon('bach_ho', 'normal', events)).toBe(true);
+    expect(sim.state.dungeon.active).toBe(true);
+    expect(sim.state.dungeon.floor).toBe(1);
+    for (const e of sim.state.enemies) e.hp = 0;
+    sim.step(0.016, IDLE_INPUT);
+    expect(sim.state.dungeon.floor).toBe(2);
+  });
 });

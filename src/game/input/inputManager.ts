@@ -4,7 +4,9 @@ export interface HotkeyCallbacks {
   onPotionHp: () => void;
   onPotionMp: () => void;
   onToggleAuto: () => void;
-  onTogglePanel: (panel: 'inventory' | 'character' | 'manuals' | 'map' | 'settings') => void;
+  onToggleMount: () => void;
+  onAutoPathQuest: () => void;
+  onTogglePanel: (panel: 'inventory' | 'character' | 'manuals' | 'map' | 'settings' | 'mounts' | 'market' | 'dungeon') => void;
   onEscape: () => void;
   onInteract: () => void;
 }
@@ -42,10 +44,15 @@ export class InputManager {
       } else if (code === 'KeyQ') this.callbacks?.onPotionHp();
       else if (code === 'KeyR') this.callbacks?.onPotionMp();
       else if (code === 'KeyZ') this.callbacks?.onToggleAuto();
+      else if (code === 'KeyT') this.callbacks?.onToggleMount();
+      else if (code === 'KeyG') this.callbacks?.onAutoPathQuest();
       else if (code === 'KeyB') this.callbacks?.onTogglePanel('inventory');
       else if (code === 'KeyC') this.callbacks?.onTogglePanel('character');
       else if (code === 'KeyV') this.callbacks?.onTogglePanel('manuals');
       else if (code === 'KeyM') this.callbacks?.onTogglePanel('map');
+      else if (code === 'KeyP') this.callbacks?.onTogglePanel('dungeon');
+      else if (code === 'KeyH') this.callbacks?.onTogglePanel('mounts');
+      else if (code === 'KeyN') this.callbacks?.onTogglePanel('market');
       else if (code === 'Escape') this.callbacks?.onEscape();
     };
 

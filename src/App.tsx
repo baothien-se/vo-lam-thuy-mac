@@ -7,12 +7,16 @@ import { SkillWheel } from './ui/controls/SkillWheel';
 import { VirtualJoystick } from './ui/controls/VirtualJoystick';
 import { GameHud } from './ui/hud/GameHud';
 import { CharacterPanel } from './ui/panels/CharacterPanel';
+import { DungeonPanel } from './ui/panels/DungeonPanel';
 import { EncounterModal } from './ui/panels/EncounterModal';
 import { InventoryPanel } from './ui/panels/InventoryPanel';
 import { ManualsPanel } from './ui/panels/ManualsPanel';
 import { MapPanel } from './ui/panels/MapPanel';
+import { MarketPanel } from './ui/panels/MarketPanel';
+import { MountPanel } from './ui/panels/MountPanel';
 import { NpcPanel } from './ui/panels/NpcPanel';
 import { SettingsPanel } from './ui/panels/SettingsPanel';
+import { StoryCutsceneModal } from './ui/panels/StoryCutsceneModal';
 import { ModeResultModal } from './ui/screens/ModeResultModal';
 import { TitleScreen } from './ui/screens/TitleScreen';
 
@@ -22,7 +26,6 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<InkRenderer | null>(null);
 
-  // Unlock Web Audio cleanly on first user interaction anywhere (iOS/Android requirement)
   useEffect(() => {
     const unlockOnce = () => {
       audioManager.unlock();
@@ -35,7 +38,6 @@ export default function App() {
     };
   }, []);
 
-  // Main game loop, keyboard shortcuts, resize, auto-save, and visibility pause
   useEffect(() => {
     if (screen !== 'playing') return;
 
@@ -45,10 +47,13 @@ export default function App() {
       onPotionHp: () => useGameStore.getState().usePotion('hp'),
       onPotionMp: () => useGameStore.getState().usePotion('mp'),
       onToggleAuto: () => useGameStore.getState().toggleAutoCombat(),
+      onToggleMount: () => useGameStore.getState().toggleMount(),
+      onAutoPathQuest: () => useGameStore.getState().startQuestAutoPath(),
       onTogglePanel: (p) => useGameStore.getState().togglePanel(p),
       onEscape: () => {
         const s = useGameStore.getState();
-        if (s.activeNpc) s.openNpc(null);
+        if (s.activeCutsceneId) s.closeCutscene();
+        else if (s.activeNpc) s.openNpc(null);
         else if (s.activePanel) s.setPanel(null);
         else s.setPanel('settings');
       },
@@ -78,7 +83,6 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    // Auto-save every 10 seconds
     const saveTimer = setInterval(() => {
       useGameStore.getState().saveNow(true);
     }, 10000);
@@ -130,20 +134,19 @@ export default function App() {
   }
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    // Allow desktop mouse click-to-move / NPC click on canvas
     if (e.pointerType !== 'mouse') return;
     audioManager.unlock();
     const sim = useGameStore.getState().sim;
     if (!sim) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const zoom = rect.width < 640 ? 0.82 : 1.0;
+    const zoom = rect.width < 640 ? 0.76 : 0.96;
     const worldX = sim.state.cameraX + (e.clientX - rect.left - rect.width * 0.5) / zoom;
     const worldY = sim.state.cameraY + (e.clientY - rect.top - rect.height * 0.5) / zoom;
     inputManager.setClickTarget(worldX, worldY);
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#161412]">
+    <div className="relative w-full h-full overflow-hidden bg-[#0e0c0a]">
       <canvas
         ref={canvasRef}
         onPointerDown={handleCanvasPointerDown}
@@ -157,10 +160,14 @@ export default function App() {
       {activePanel === 'character' && <CharacterPanel />}
       {activePanel === 'manuals' && <ManualsPanel />}
       {activePanel === 'map' && <MapPanel />}
+      {activePanel === 'dungeon' && <DungeonPanel />}
+      {activePanel === 'mounts' && <MountPanel />}
+      {activePanel === 'market' && <MarketPanel />}
       {activePanel === 'settings' && <SettingsPanel />}
 
       <NpcPanel />
       <EncounterModal />
+      <StoryCutsceneModal />
       <ModeResultModal />
     </div>
   );

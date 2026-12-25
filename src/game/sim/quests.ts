@@ -1,6 +1,6 @@
 import { MANUAL_LIST } from '../../data/manuals';
 import { ENCOUNTERS, MAIN_QUESTS, REPEATABLE_QUEST } from '../../data/progression';
-import type { GameEvent, ManualId, PlayerState, QuestDef, WorldState } from '../types';
+import type { GameEvent, ManualId, MountId, PlayerState, QuestDef, WorldState } from '../types';
 import { expForLevel } from '../persistence/save';
 import { generateEquipment } from './loot';
 import { computeDerivedStats } from './stats';
@@ -14,8 +14,9 @@ export function getActiveQuest(player: PlayerState): QuestDef {
 
 export function grantPlayerExp(world: WorldState, amount: number, events: GameEvent[]): void {
   const p = world.player;
+  if (p.level >= 60) return;
   p.exp += amount;
-  while (p.exp >= p.expToNext) {
+  while (p.exp >= p.expToNext && p.level < 60) {
     p.exp -= p.expToNext;
     p.level += 1;
     p.unspentPotential += 5;
@@ -39,6 +40,21 @@ export function unlockManual(player: PlayerState, manualId: ManualId, events: Ga
   return true;
 }
 
+export function unlockMount(player: PlayerState, mountId: MountId, events: GameEvent[]): boolean {
+  if (player.unlockedMounts.includes(mountId)) return false;
+  player.unlockedMounts.push(mountId);
+  if (!player.activeMount) {
+    player.activeMount = mountId;
+  }
+  events.push({
+    type: 'toast',
+    key: 'toast.mountUnlocked',
+    params: { name: `mount.${mountId}.name` },
+    tone: 'gold',
+  });
+  return true;
+}
+
 export function advanceQuestProgress(
   player: PlayerState,
   eventType: QuestDef['type'],
@@ -47,7 +63,7 @@ export function advanceQuestProgress(
 ): void {
   const q = getActiveQuest(player);
   if (q.type !== eventType) return;
-  if (q.targetMap && meta?.mapId && q.targetMap !== meta.mapId) return;
+  if (q.targetMap && meta?.mapId && q.targetMap !== meta.mapId && q.type !== 'dungeon') return;
   if (q.targetBossId && meta?.bossId && q.targetBossId !== meta.bossId) return;
   player.questProgress = Math.min(q.targetCount, player.questProgress + amount);
 }
@@ -59,11 +75,13 @@ export function claimActiveQuestReward(world: WorldState, events: GameEvent[]): 
 
   grantPlayerExp(world, q.rewardExp, events);
   p.silver += q.rewardSilver;
-  p.huyenTinh += q.rewardTinh;
+  if (q.rewardKnb) p.knb += q.rewardKnb;
+  p.huyenTinhTiers[0] += q.rewardTinh;
+  p.huyenTinh = p.huyenTinhTiers[0];
   p.chanKhi += q.rewardChanKhi;
-  if (q.rewardManual) {
-    unlockManual(p, q.rewardManual, events);
-  }
+  if (q.rewardMaThao) p.maThao += q.rewardMaThao;
+  if (q.rewardManual) unlockManual(p, q.rewardManual, events);
+  if (q.rewardMount) unlockMount(p, q.rewardMount, events);
 
   if (p.questIndex < MAIN_QUESTS.length) {
     p.questIndex += 1;
@@ -72,8 +90,13 @@ export function claimActiveQuestReward(world: WorldState, events: GameEvent[]): 
   }
   p.questProgress = 0;
 
-  // Auto-sync passive quests that might already be fulfilled (meridian/hidden_equip)
   const nextQ = getActiveQuest(p);
+  if (nextQ.cutsceneId && !p.seenCutscenes.includes(nextQ.cutsceneId)) {
+    p.seenCutscenes.push(nextQ.cutsceneId);
+    events.push({ type: 'cutscene_open', cutsceneId: nextQ.cutsceneId });
+  }
+
+  // Auto-sync passive quests if already met
   if (nextQ.type === 'hidden_equip' && world.derived.activeHiddenSlots.length > 0) {
     p.questProgress = Math.min(nextQ.targetCount, world.derived.activeHiddenSlots.length);
   } else if (nextQ.type === 'meridian') {
@@ -81,6 +104,7 @@ export function claimActiveQuestReward(world: WorldState, events: GameEvent[]): 
     p.questProgress = Math.min(nextQ.targetCount, sum);
   }
 
+  world.derived = computeDerivedStats(p);
   events.push({ type: 'toast', key: 'toast.questClaimed', tone: 'gold' });
   return true;
 }
@@ -114,26 +138,28 @@ export function resolveEncounter(
       break;
     }
     case 'rob_buff': {
-      p.silver += 260;
+      p.silver += 280;
       p.guaranteedCritTimer = 15;
       break;
     }
     case 'defend_loot': {
-      const rarity = Math.random() < 0.38 ? 'epic' : 'rare';
+      const rarity = Math.random() < 0.4 ? 'epic' : 'rare';
       if (p.inventory.length < 40) p.inventory.push(generateEquipment(p.level, rarity));
-      p.huyenTinh += 2;
+      p.huyenTinhTiers[0] += 2;
+      p.huyenTinh = p.huyenTinhTiers[0];
       break;
     }
     case 'loot_silver': {
-      p.silver += 450;
-      p.huyenTinh += 4;
+      p.silver += 480;
+      p.huyenTinhTiers[0] += 4;
+      p.huyenTinh = p.huyenTinhTiers[0];
       p.chanKhi += 60;
       break;
     }
     case 'black_market': {
       if (p.silver >= 200) {
         p.silver -= 200;
-        const rarity = Math.random() < 0.25 ? 'legendary' : 'epic';
+        const rarity = Math.random() < 0.28 ? 'legendary' : 'epic';
         if (p.inventory.length < 40) p.inventory.push(generateEquipment(p.level + 1, rarity));
       } else {
         events.push({ type: 'toast', key: 'toast.notEnoughResource', tone: 'danger' });
@@ -144,11 +170,11 @@ export function resolveEncounter(
       p.hp = world.derived.maxHp;
       p.mp = world.derived.maxMp;
       p.chanKhi += 140;
-      grantPlayerExp(world, 120 + p.level * 20, events);
+      grantPlayerExp(world, 140 + p.level * 22, events);
       break;
     }
     case 'absorb_exp': {
-      grantPlayerExp(world, 240 + p.level * 35, events);
+      grantPlayerExp(world, 260 + p.level * 38, events);
       p.chanKhi += 90;
       unlockManual(p, 'hap_tinh', events);
       break;
