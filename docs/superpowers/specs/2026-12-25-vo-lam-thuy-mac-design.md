@@ -3,7 +3,8 @@
 > **Thể loại**: 2D Top-Down Action RPG Kiếm Hiệp (phong cách VLTK / Kiếm Thế hiện đại hóa)  
 > **Nền tảng**: Web (Desktop) & Mobile (iOS/Android Browser + PWA cài đặt offline)  
 > **Mô hình**: Offline-First (100% client-side, auto-save + xuất/nhập file JSON)  
-> **Ngày thiết kế**: 2026-12-25
+> **Ngôn ngữ**: Đa ngôn ngữ tức thì (`vi` Tiếng Việt mặc định · `en` English · `zh` 简体中文)  
+> **Ngày thiết kế**: 2026-12-25 (cập nhật 2026-12-26: Đa ngôn ngữ & Âm thanh Cổ Phong cao cấp)
 
 ---
 
@@ -150,7 +151,8 @@ Người chơi có **2 ô Bí Kíp** mở khóa lần lượt ở cấp 3 (Ô 1:
 ### 8.1. Cấu trúc thư mục (`src/`)
 ```text
 src/
-├── data/                 # Dữ liệu tĩnh: sects, skills, reactions, manuals, maps, enemies, items, meridians, quests, encounters
+├── i18n/                 # Hệ thống Đa ngôn ngữ (vi, en, zh), dictionary typed, helper t(key, params) & tự nhận ngôn ngữ trình duyệt
+├── data/                 # Dữ liệu tĩnh (dùng i18n key thay vì hardcode text): sects, skills, reactions, manuals, maps, enemies, items, meridians, quests, encounters
 ├── game/
 │   ├── types.ts          # Toàn bộ interface/type dùng chung cho sim, render, UI và save
 │   ├── sim/              # Pure TypeScript simulation (KHÔNG import DOM/Canvas/React)
@@ -165,41 +167,74 @@ src/
 │   ├── render/           # HTML5 Canvas 2D Ink-Wash Renderer
 │   │   ├── inkPalette.ts # Bảng màu giấy tuyên, mực tàu, ngũ hành, 5 biome sơn thủy
 │   │   ├── decals.ts     # Object pool vệt mực loang (Thủy Mặc Lưu Ảnh) & cánh hoa/lá trúc/tuyết
-│   │   ├── particles.ts  # Object pool hạt chưởng lực, kiếm khí, số sát thương, chữ thư pháp
+│   │   ├── particles.ts  # Object pool hạt chưởng lực, kiếm khí, số sát thương, chữ thư pháp (theo ngôn ngữ đang chọn)
 │   │   ├── sprites.ts    # Vẽ nhân vật kiếm hiệp (áo bào, nón/tóc, vũ khí, hào quang +7/+10/+12), quái, Boss, NPC
 │   │   └── renderer.ts   # Render pipeline 60fps: nền sơn thủy -> decal -> bóng -> thực thể Y-sorted -> telegraph -> hạt -> hiệu ứng mực-son
 │   ├── input/            # Hợp nhất bàn phím/chuột (PC) & cảm ứng đa điểm (Mobile pointerId) thành InputState
 │   └── persistence/      # Serialize, validate, migrate (schemaVersion), LocalStorage auto-save & Export/Import JSON
-├── audio/                # Web Audio API procedural sound (kiếm, chưởng, trống Tống Kim, chuông Hoàng Kim, nhạc ngũ cung nhẹ)
-├── store/                # Zustand store đồng bộ snapshot HUD (15Hz) + mở/đóng panel UI + thao tác trang bị/kinh mạch/save
+├── audio/                # Wuxia Adaptive Audio Engine (Web Audio API cao cấp)
+│   ├── instruments.ts    # Tổng hợp nhạc cụ cổ phong chân thực: Cổ Tranh (Karplus-Strong), Sáo Trúc/Tiêu (breathy flute), Trống Chiến, Chuông/Cồng Đồng
+│   ├── musicEngine.ts    # Nhạc nền Ngũ Cung thích ứng 3 trạng thái (Thanh Bình / Hành Tẩu / Boss-Tống Kim) + crossfade & reverb phòng gỗ
+│   ├── sfxEngine.ts      # SFX đa tầng theo 5 hệ Ngũ Hành, tiếng kiếm va chạm, Phá Chiêu, Slow-mo Hoàn Mỹ Thiểm Tị, rơi đồ Hoàng Kim, lướt bút mực UI
+│   └── audioManager.ts   # Master/BGM/SFX Mixer, Compressor chống vỡ tiếng, Auto-Ducking, mở khóa iOS/Android và lưu cấu hình âm lượng
+├── store/                # Zustand store đồng bộ snapshot HUD (15Hz) + ngôn ngữ + âm thanh + mở/đóng panel UI
 ├── ui/
-│   ├── hud/              # Thanh HP/MP/EXP/Định Lực Boss, Minimap, Quest Tracker, Thông báo Kỳ Ngộ, Cụm nút Mobile/PC
+│   ├── hud/              # Thanh HP/MP/EXP/Định Lực Boss, Minimap, Quest Tracker, Thông báo Kỳ Ngộ, Nút Mute & Chuyển Ngôn Ngữ nhanh
 │   ├── controls/         # VirtualJoystick (đa điểm nửa trái) & SkillWheel (cụm chiêu cánh quạt + radial CD nửa phải)
-│   ├── panels/           # Hành Trang (sơ đồ kích ẩn), Nhân Vật & Kinh Mạch, Võ Học & Bí Kíp, Bản Đồ, Thợ Rèn, Dược Sư, Dã Tẩu, Cài Đặt/Save
-│   └── screens/          # Màn hình Khởi đầu / Chọn Môn Phái, Kết quả Tống Kim / Lôi Đài
+│   ├── panels/           # Hành Trang (sơ đồ kích ẩn), Nhân Vật & Kinh Mạch, Võ Học & Bí Kíp, Bản Đồ, Thợ Rèn, Dược Sư, Dã Tẩu, Cài Đặt (Ngôn ngữ / Âm lượng / Save)
+│   └── screens/          # Màn hình Khởi đầu / Chọn Môn Phái (có chọn ngôn ngữ ngay đầu), Kết quả Tống Kim / Lôi Đài
 └── App.tsx               # Khung responsive 100dvh, PWA install prompt, vòng lặp requestAnimationFrame
 ```
 
-### 8.2. Luồng dữ liệu & Hiệu năng 60fps trên Mobile
+### 8.2. Hệ thống Đa ngôn ngữ (i18n — `vi` / `en` / `zh`)
+- **3 ngôn ngữ đầy đủ ngay từ đầu**: **Tiếng Việt (`vi` — mặc định)**, **English (`en` — bản dịch kiếm hiệp chuẩn thuật ngữ Wuxia)** và **简体中文 (`zh` — nguyên bản cổ phong kiếm hiệp)**.
+- **Kiến trúc chuẩn hóa**:
+  - Toàn bộ văn bản (UI, tên 5 môn phái, 20 kỹ năng, 10 phản ứng Ngũ Hành Hóa Kình, 8 Bí Kíp, 5 bản đồ, quái/Boss, trang bị, 8 huyệt đạo Kinh Mạch, 12+ nhiệm vụ Dã Tẩu, 6 Kỳ Ngộ, thông báo chiến trường và cả **chữ thư pháp vẽ trên Canvas** như *"PHÁ!" / "BREAK!" / "破!"*, *"HOÀN MỸ!" / "PERFECT!" / "绝闪!"*) đều quản lý qua từ điển có kiểm tra kiểu TypeScript (`src/i18n/locales/{vi,en,zh}.ts`).
+  - Hỗ trợ biến nội suy `t('quest.kill', { count, target })` và tự động chọn font phù hợp (serif cổ phong hỗ trợ đầy đủ dấu tiếng Việt & chữ Hán).
+  - **Chuyển ngôn ngữ tức thì** ở Màn hình Khởi đầu và trong Bảng Cài Đặt mà không cần tải lại trang hay mất tiến độ trận đấu; lưu lựa chọn vào `localStorage`.
+
+### 8.3. Hệ thống Âm thanh Cổ Phong Đỉnh Cao (`src/audio/`)
+Để âm thanh đạt chất lượng **cực hay, giàu cảm xúc kiếm hiệp** mà vẫn tải tức thì trên Web & Mobile (không nặng hàng chục MB file MP3), ta xây dựng **Wuxia Adaptive Audio Engine** bằng Web Audio API chuyên sâu với **Master DynamicsCompressor + Convolution Reverb** (tạo độ vang sơn thủy chân thực):
+- **Nhạc cụ cổ phong tổng hợp vật lý (`instruments.ts`)**:
+  - **Cổ Tranh (Guzheng)**: Thuật toán dây gảy *Karplus-Strong* kết hợp bộ lọc cộng hưởng thùng gỗ và rung dây (vibrato) tạo tiếng gảy trong trẻo, ngân vang tự nhiên.
+  - **Sáo Trúc / Tiêu (Xiao / Dizi)**: Sóng hài ấm trộn luồng hơi lọc bandpass + luyến láy (portamento/vibrato) giàu chất thiền kiếm hiệp.
+  - **Trống Chiến & Cồng Chiêng (War Drums & Bronze Gong)**: Màng trống trầm uy lực (pitch envelope + sub-bass) kết hợp cồng đồng hòa âm phi tuyến (inharmonic partials) vang rền khi Boss xuất hiện hoặc vào Tống Kim.
+- **Nhạc nền Ngũ Cung Thích Ứng (`musicEngine.ts`)**:
+  - Tự động chuyển mượt (crossfade) giữa **3 chủ đề âm nhạc Ngũ Cung (Pentatonic)** tùy tình huống thực tế:
+    1. *Thanh Bình (Ba Lăng Huyện)*: Tiết tấu khoan thai (76 BPM), Cổ Tranh rải âm + Sáo Trúc ngân nhẹ.
+    2. *Hành Tẩu Giang Hồ (Bản đồ Luyện Công)*: Tiết tấu phiêu lãng (104 BPM), Cổ Tranh dẫn giai điệu + bộ gõ gỗ nhẹ.
+    3. *Huyết Chiến (Boss Hoàng Kim / Tống Kim / Hoa Sơn Luận Kiếm)*: Tiết tấu dồn dập (134 BPM), Trống Chiến dồn liên hồi + Cổ Tranh vê dây (tremolo) + tiếng cồng báo hiệu pha chiến đấu.
+- **Hiệu ứng Chiến đấu & Tương tác Đa tầng (`sfxEngine.ts`)**:
+  - **Âm sắc riêng cho 5 hệ Ngũ Hành**: *Kim* (tiếng kiếm ngân kim loại sắc lạnh), *Mộc* (tiếng ám khí xé gió + xì độc), *Thủy* (tiếng chuông băng vỡ + dòng nước), *Hỏa* (tiếng long ngâm + lửa bùng nổ), *Thổ* (tiếng địa chấn trầm + đá nứt).
+  - **Khoảnh khắc điện ảnh**:
+    - *Hoàn Mỹ Thiểm Tị*: Hiệu ứng hạ tần số (low-pass time-warp sweep) kèm tiếng gió xé và chuông ngân sắc bén.
+    - *Phá Chiêu / Phá Thế*: Tiếng binh khí va chạm nảy lửa + cồng đồng trầm + tiếng vỡ Định Lực cực đã tai.
+    - *Ngũ Hành Hóa Kình*: Tiếng hòa âm hai hệ bùng nổ đồng thời (ví dụ: tiếng lửa gầm + độc nổ).
+    - *Rơi đồ Hoàng Kim / Lên cấp / Đột phá Kinh Mạch*: Chuỗi chuông ngũ cung ngân sáng tạo cảm giác thỏa mãn.
+    - *UI Thủy Mặc*: Tiếng quét bút lông lên giấy tuyên & tiếng lật trang bí kíp tinh tế khi mở bảng/bấm nút.
+- **Điều khiển & Tối ưu**: 3 thanh trượt **Âm lượng Tổng / Nhạc Nền / Hiệu Ứng** riêng biệt + nút tắt/mở nhanh trên HUD; cơ chế **Auto-Ducking** (tự dịu nhẹ nhạc nền khi nổ Phá Chiêu/Boss/Rơi đồ Hoàng Kim); mở khóa `AudioContext` mượt mà ở cú chạm đầu tiên trên iOS Safari/Android Chrome.
+
+### 8.4. Luồng dữ liệu & Hiệu năng 60fps trên Mobile
 - `requestAnimationFrame` chạy `WorldSimulation.step(fixedDt, inputState)` với `fixedDt = 1/60` (kẹp `frameDt <= 0.05s` chống nhảy khung hình), sau đó gọi `InkRenderer.render(sim.state)`.
 - **Ngăn React re-render thừa**: Canvas chạy trực tiếp ngoài React; chỉ đẩy bản chụp HUD (`HudSnapshot`) vào Zustand mỗi `~66ms` (15Hz) hoặc ngay khi có sự kiện UI (nhặt đồ, lên cấp, mở Kỳ Ngộ, xong nhiệm vụ).
 - **Object Pooling**: Toàn bộ hạt chiêu thức, số sát thương nổi và vệt mực loang dùng mảng tái sử dụng cố định để tránh giật GC trên iOS Safari / Android Chrome.
 
-### 8.3. Trải nghiệm Web + Mobile & PWA
+### 8.5. Trải nghiệm Web + Mobile & PWA
 - **Desktop**: `WASD`/Mũi tên hoặc giữ chuột di chuyển; `J`/`Space` đánh thường, `1`/`K`, `2`/`L`, `3`/`U` chiêu thức, `Shift`/`E` Khinh Công, `Q`/`R` uống bình, `Z` Auto, `F` tương tác NPC/Kỳ Ngộ, `B/C/V/M` mở nhanh Hành Trang/Kinh Mạch/Bí Kíp/Bản Đồ.
 - **Mobile**: Vùng nửa trái màn hình là Joystick ảo xuất hiện tại vị trí chạm (theo dõi theo `pointerId`), nửa phải là cụm nút kỹ năng hình cánh quạt cỡ lớn thân thiện ngón cái + nút Khinh Công, Auto, Bình máu và nút Tương tác ngữ cảnh. CSS khóa `touch-action: none`, `overscroll-behavior: none`, hỗ trợ `env(safe-area-inset-*)` cho cả màn hình ngang và dọc.
 - **PWA**: Cấu hình `vite-plugin-pwa` với manifest tiếng Việt, icon thủy mặc, cache offline toàn bộ tài nguyên tĩnh.
 
-### 8.4. Xử lý lỗi & Phòng vệ
+### 8.6. Xử lý lỗi & Phòng vệ
 - **Mở khóa âm thanh Mobile**: Khởi tạo/resume `AudioContext` ở tương tác chạm/click đầu tiên; luôn có nút tắt/mở âm thanh.
 - **Tạm dừng an toàn**: Khi `document.hidden === true` (chuyển app/tắt màn hình điện thoại) hoặc đang mở bảng Hành Trang/Kỳ Ngộ, tự động tạm dừng combat trên bản đồ đơn để nhân vật không chết oan.
 - **An toàn dữ liệu Save**: Mọi file save nạp từ `localStorage` hoặc Import JSON đều đi qua trình kiểm định schema (`validateAndMigrateSave`). Nếu hỏng, giữ bản sao lưu lỗi sang key phụ và khởi tạo sạch kèm thông báo rõ ràng.
 
-### 8.5. Chiến lược Kiểm thử
-- **Unit Test (Vitest)** cho `src/game/sim/` và `src/game/persistence/`:
+### 8.7. Chiến lược Kiểm thử
+- **Unit Test (Vitest)** cho `src/game/sim/`, `src/game/persistence/` và `src/i18n/`:
   - Đủ 5 cặp Tương Khắc, 5 cặp Tương Sinh, và toàn bộ 10 phản ứng **Ngũ Hành Hóa Kình**.
   - Kích ẩn trang bị trên cả 6 ô + cường hóa pity + phân giải.
   - Phá Chiêu (hủy tụ lực, phá Định Lực, tăng sát thương Phá Thế) & Hoàn Mỹ Thiểm Tị (slow-mo, hoàn Khinh Công, buff phản kích).
   - Biến chiêu từ Bí Kíp, cộng điểm Tiềm Năng/Kinh Mạch, tiến độ Dã Tẩu, nhánh Chính–Tà.
   - Chấm điểm & quân hàm Chiến Trường Tống Kim, tiến trình Lôi Đài, và validate/migrate file Save.
-- **Kiểm chứng thực tế**: `npm test`, `npm run build`, và kiểm tra vận hành trực tiếp trên trình duyệt ở cả khung hình Desktop (`1280×800`) lẫn Mobile (`390×844` dọc & `844×390` ngang).
+  - **Kiểm tra độ phủ Đa ngôn ngữ**: Đảm bảo 100% key dịch tồn tại đầy đủ và khớp tham số trên cả 3 bộ từ điển `vi`, `en`, `zh` (không sót key, không chuỗi rỗng).
+- **Kiểm chứng thực tế**: `npm test`, `npm run build`, và kiểm tra vận hành trực tiếp trên trình duyệt ở cả khung hình Desktop (`1280×800`) lẫn Mobile (`390×844` dọc & `844×390` ngang), test chuyển đổi ngôn ngữ trực tiếp và xác minh hoạt động của Audio Engine.
