@@ -46,6 +46,12 @@ export default function App() {
       onPotionMp: () => useGameStore.getState().usePotion('mp'),
       onToggleAuto: () => useGameStore.getState().toggleAutoCombat(),
       onTogglePanel: (p) => useGameStore.getState().togglePanel(p),
+      onEscape: () => {
+        const s = useGameStore.getState();
+        if (s.activeNpc) s.openNpc(null);
+        else if (s.activePanel) s.setPanel(null);
+        else s.setPanel('settings');
+      },
       onInteract: () => useGameStore.getState().interactNearby(),
     });
 

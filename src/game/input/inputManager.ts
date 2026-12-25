@@ -5,6 +5,7 @@ export interface HotkeyCallbacks {
   onPotionMp: () => void;
   onToggleAuto: () => void;
   onTogglePanel: (panel: 'inventory' | 'character' | 'manuals' | 'map' | 'settings') => void;
+  onEscape: () => void;
   onInteract: () => void;
 }
 
@@ -45,7 +46,7 @@ export class InputManager {
       else if (code === 'KeyC') this.callbacks?.onTogglePanel('character');
       else if (code === 'KeyV') this.callbacks?.onTogglePanel('manuals');
       else if (code === 'KeyM') this.callbacks?.onTogglePanel('map');
-      else if (code === 'Escape') this.callbacks?.onTogglePanel('settings');
+      else if (code === 'Escape') this.callbacks?.onEscape();
     };
 
     const onKeyUp = (e: KeyboardEvent) => {

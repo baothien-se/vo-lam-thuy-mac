@@ -36,7 +36,7 @@ export function GameHud() {
       {/* Top Bar */}
       <div className="flex items-start justify-between gap-2">
         {/* Top-Left: Player Frame */}
-        <div className="pointer-events-auto ink-scroll-panel rounded-xl px-2.5 py-2 sm:px-3 sm:py-2.5 w-[205px] sm:w-[255px]">
+        <div className="pointer-events-auto ink-scroll-panel rounded-xl px-2 py-1.5 sm:px-3 sm:py-2.5 w-[166px] sm:w-[255px]">
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <span
@@ -193,22 +193,22 @@ export function GameHud() {
           </div>
 
           {/* Menu Bar */}
-          <div className="flex items-center gap-1 flex-wrap justify-end">
+          <div className="flex items-center gap-1 justify-end">
             <button
               type="button"
               onClick={() => togglePanel('inventory')}
-              className="ink-paper-card p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
+              className="ink-paper-card p-1.5 sm:p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
               title={`${t(locale, 'menu.inventory')} [B]`}
             >
-              <Backpack className="w-4 h-4" />
+              <Backpack className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
             <button
               type="button"
               onClick={() => togglePanel('character')}
-              className="relative ink-paper-card p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
+              className="relative ink-paper-card p-1.5 sm:p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
               title={`${t(locale, 'menu.character')} [C]`}
             >
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               {hud.unspentPotential > 0 && (
                 <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-500" />
               )}
@@ -216,34 +216,38 @@ export function GameHud() {
             <button
               type="button"
               onClick={() => togglePanel('manuals')}
-              className="ink-paper-card p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
+              className="ink-paper-card p-1.5 sm:p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
               title={`${t(locale, 'menu.manuals')} [V]`}
             >
-              <BookOpen className="w-4 h-4" />
+              <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
             <button
               type="button"
               onClick={() => togglePanel('map')}
-              className="ink-paper-card p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
+              className="ink-paper-card p-1.5 sm:p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
               title={`${t(locale, 'menu.map')} [M]`}
             >
-              <Compass className="w-4 h-4" />
+              <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
             <button
               type="button"
               onClick={() => updateAudio({ muted: !audioSettings.muted })}
-              className="ink-paper-card p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
+              className="ink-paper-card p-1.5 sm:p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
               title={t(locale, 'panel.settings.mute')}
             >
-              {audioSettings.muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+              {audioSettings.muted ? (
+                <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-400" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              )}
             </button>
             <button
               type="button"
               onClick={() => togglePanel('settings')}
-              className="ink-paper-card p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
+              className="ink-paper-card p-1.5 sm:p-2 rounded-lg text-amber-100 hover:border-amber-300 cursor-pointer"
               title={t(locale, 'menu.settings')}
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           </div>
 
