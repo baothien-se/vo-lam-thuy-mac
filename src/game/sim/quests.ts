@@ -24,7 +24,16 @@ export function grantPlayerExp(world: WorldState, amount: number, events: GameEv
     world.derived = computeDerivedStats(p);
     p.hp = world.derived.maxHp;
     p.mp = world.derived.maxMp;
+    world.playerMotion.levelUpPillarTimer = 2.8;
     events.push({ type: 'level_up', level: p.level, x: p.x, y: p.y });
+    if (p.level === 10 || p.level === 20 || p.level === 35 || p.level === 50) {
+      events.push({
+        type: 'toast',
+        key: 'toast.milestoneAura',
+        params: { level: p.level },
+        tone: 'gold',
+      });
+    }
   }
 }
 

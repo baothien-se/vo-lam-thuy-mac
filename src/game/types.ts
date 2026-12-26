@@ -544,6 +544,43 @@ export interface EnemyTemplate {
   dropManual?: ManualId;
 }
 
+export interface MapZoneDef {
+  id: string;
+  nameKey: string;
+  minLevel: number;
+  maxLevel: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  mobIds: string[];
+  eliteId?: string;
+  isBossZone?: boolean;
+  tint: string;
+}
+
+export interface MapLandmark {
+  x: number;
+  y: number;
+  kind: 'lantern' | 'shrine' | 'pond' | 'gate' | 'camp' | 'blossom' | 'crystal';
+}
+
+export interface WorldChest {
+  uid: string;
+  x: number;
+  y: number;
+  tier: 'common' | 'gold';
+  opened: boolean;
+  respawnTimer: number;
+}
+
+export interface CombatLogEntry {
+  id: number;
+  text: string;
+  tone: 'info' | 'gold' | 'danger' | 'success' | 'story';
+  timeLabel: string;
+}
+
 export interface MapDef {
   id: MapId;
   nameKey: string;
@@ -561,6 +598,8 @@ export interface MapDef {
   spawnY: number;
   npcs: NpcEntity[];
   obstacles: ObstacleRect[];
+  zones?: MapZoneDef[];
+  landmarks?: MapLandmark[];
   mobIds: string[];
   eliteId?: string;
   bossId?: string;
@@ -794,6 +833,9 @@ export type GameEvent =
   | { type: 'loot_drop'; x: number; y: number; rarity?: Rarity; isGold?: boolean }
   | { type: 'loot_pickup'; labelKey: string; rarity?: Rarity; amount?: number }
   | { type: 'level_up'; level: number; x: number; y: number }
+  | { type: 'zone_enter'; zoneNameKey: string; minLevel: number; maxLevel: number }
+  | { type: 'rage_burst'; x: number; y: number; element: Element }
+  | { type: 'chest_open'; x: number; y: number; tier: 'common' | 'gold'; silver: number; knb: number }
   | { type: 'toast'; key: string; params?: Record<string, string | number>; tone?: 'info' | 'gold' | 'danger' | 'success' }
   | { type: 'encounter_open'; encounterId: string }
   | { type: 'cutscene_open'; cutsceneId: string }
@@ -813,6 +855,8 @@ export interface PlayerMotionState {
   attackAnimSlot: SkillSlot;
   attackAnimAngle: number;
   dustTimer: number;
+  trail: { x: number; y: number; age: number }[];
+  levelUpPillarTimer: number;
 }
 
 export interface WorldState {
@@ -820,6 +864,13 @@ export interface WorldState {
   playerMotion: PlayerMotionState;
   derived: DerivedStats;
   mapId: MapId;
+  currentZoneId: string | null;
+  comboCount: number;
+  comboTimer: number;
+  rage: number; // 0..100
+  rageActiveTimer: number; // >0 means Elemental Overdrive active!
+  targetEnemyUid: string | null;
+  chests: WorldChest[];
   time: number;
   timeScale: number;
   slowMoTimer: number;
@@ -904,6 +955,23 @@ export interface HudSnapshot {
   combatPower: number;
   mapId: MapId;
   safeZone: boolean;
+  playerX: number;
+  playerY: number;
+  currentZone: { nameKey: string; minLevel: number; maxLevel: number } | null;
+  comboCount: number;
+  comboTimer: number;
+  rage: number;
+  rageActiveTimer: number;
+  selectedTarget: {
+    nameKey: string;
+    spriteKey: string;
+    element: Element;
+    level: number;
+    tier: EnemyTemplate['tier'];
+    hp: number;
+    maxHp: number;
+    relation: 'counter' | 'countered' | 'neutral';
+  } | null;
   bossMeter: number;
   activeMount: MountId | null;
   mounted: boolean;
@@ -935,19 +1003,41 @@ export interface HudSnapshot {
   questTitleKey: string;
   questDescKey: string;
   questGuideKey: string;
+  questTargetMap?: MapId;
+  questRewards: {
+    exp: number;
+    silver: number;
+    knb?: number;
+    tinh: number;
+    chanKhi: number;
+    manualId?: ManualId;
+    mountId?: MountId;
+  };
   questProgress: number;
   questTarget: number;
   questReady: boolean;
+  activeSideQuests: {
+    id: SideQuestId;
+    titleKey: string;
+    progress: number;
+    target: number;
+    ready: boolean;
+  }[];
   tongKim: TongKimState;
   loiDai: LoiDaiState;
   dungeon: DungeonState;
   minimap: {
+    mapId: MapId;
+    bgImage: string;
     width: number;
     height: number;
     playerX: number;
     playerY: number;
+    playerFacing: number;
+    zones: { nameKey: string; minLevel: number; maxLevel: number; x: number; y: number; w: number; h: number; isBossZone?: boolean }[];
+    chests: { x: number; y: number; tier: 'common' | 'gold' }[];
     enemies: { x: number; y: number; tier: EnemyTemplate['tier']; faction: 'enemy' | 'ally' }[];
-    npcs: { x: number; y: number }[];
+    npcs: { x: number; y: number; nameKey: string }[];
     encounter: { x: number; y: number } | null;
     autoPathTarget: { x: number; y: number } | null;
   };

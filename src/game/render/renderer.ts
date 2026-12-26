@@ -6,7 +6,15 @@ import { assetCache } from './assetLoader';
 import { DecalAndAmbientPool } from './decals';
 import { BIOME_PALETTES, ELEMENT_COLORS, RARITY_COLORS } from './inkPalette';
 import { ParticlePool } from './particles';
-import { drawEnemySprite, drawGroundLoot, drawNpcSprite, drawPlayerSprite, drawProjectile } from './sprites';
+import {
+  drawEnemySprite,
+  drawGroundLoot,
+  drawLandmark,
+  drawNpcSprite,
+  drawPlayerSprite,
+  drawProjectile,
+  drawWorldChest,
+} from './sprites';
 
 export class InkRenderer {
   private width = 1280;
@@ -77,9 +85,21 @@ export class InkRenderer {
           break;
         }
         case 'level_up': {
-          this.decals.add('ring', ev.x, ev.y, 0, 120, '#f59e0b', 4.0);
-          this.particles.burst(ev.x, ev.y, '#f59e0b', 32, 230, 6.2, 0.75);
-          this.particles.spawnText(ev.x, ev.y - 56, t(locale, 'canvas.levelUp'), '#fde047', 1.45, true);
+          this.decals.add('ring', ev.x, ev.y, 0, 150, '#f59e0b', 4.5);
+          this.particles.burst(ev.x, ev.y, '#fde047', 42, 280, 6.8, 0.85);
+          this.particles.spawnText(ev.x, ev.y - 62, t(locale, 'canvas.levelUp'), '#fde047', 1.55, true);
+          break;
+        }
+        case 'rage_burst': {
+          const color = ELEMENT_COLORS[ev.element].main;
+          this.decals.add('ring', ev.x, ev.y, 0, 220, '#fbbf24', 4.0);
+          this.particles.burst(ev.x, ev.y, color, 38, 320, 7, 0.72);
+          this.particles.spawnText(ev.x, ev.y - 60, t(locale, 'canvas.rageBurst'), '#fde047', 1.5, true);
+          break;
+        }
+        case 'chest_open': {
+          this.particles.burst(ev.x, ev.y, ev.tier === 'gold' ? '#fbbf24' : '#38bdf8', 24, 190, 5.2, 0.6);
+          this.particles.spawnText(ev.x, ev.y - 36, `+${ev.silver} 🪙`, '#fde047', 1.25, true);
           break;
         }
         case 'loot_drop': {
@@ -97,19 +117,60 @@ export class InkRenderer {
     }
   }
 
-  private drawMapGround(ctx: CanvasRenderingContext2D, map: MapDef, time: number): void {
+  private drawMapGround(ctx: CanvasRenderingContext2D, map: MapDef, time: number, locale: Locale): void {
     const pal = BIOME_PALETTES[map.biome] ?? BIOME_PALETTES.village;
     const bgImg = assetCache.get(map.bgImage);
 
     if (bgImg) {
-      // Draw real painted Wuxia RPG scenic map stretched cleanly across world bounds!
-      ctx.drawImage(bgImg, 0, 0, map.width, map.height);
-      // Subtle warm atmospheric vignette for depth & crisp entity readability
+      if (map.width >= 3000) {
+        // Seamless 2x2 mirrored painted terrain tiles so huge 3600x2400 maps remain crisp!
+        const hw = map.width * 0.5;
+        const hh = map.height * 0.5;
+        ctx.drawImage(bgImg, 0, 0, hw, hh);
+        ctx.save();
+        ctx.translate(map.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(bgImg, 0, 0, hw, hh);
+        ctx.restore();
+        ctx.save();
+        ctx.translate(0, map.height);
+        ctx.scale(1, -1);
+        ctx.drawImage(bgImg, 0, 0, hw, hh);
+        ctx.restore();
+        ctx.save();
+        ctx.translate(map.width, map.height);
+        ctx.scale(-1, -1);
+        ctx.drawImage(bgImg, 0, 0, hw, hh);
+        ctx.restore();
+      } else {
+        ctx.drawImage(bgImg, 0, 0, map.width, map.height);
+      }
       ctx.fillStyle = 'rgba(14, 10, 8, 0.14)';
       ctx.fillRect(0, 0, map.width, map.height);
     } else {
       ctx.fillStyle = pal.bgBase;
       ctx.fillRect(0, 0, map.width, map.height);
+    }
+
+    // Subtle Multi-Zone Territory Markings & Level Signposts across huge field maps!
+    if (map.zones && map.zones.length > 0) {
+      for (const z of map.zones) {
+        ctx.save();
+        ctx.fillStyle = z.tint;
+        ctx.fillRect(z.x, z.y, z.w, z.h);
+        ctx.strokeStyle = z.isBossZone ? 'rgba(239, 68, 68, 0.42)' : 'rgba(218, 178, 106, 0.25)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([18, 14]);
+        ctx.strokeRect(z.x, z.y, z.w, z.h);
+        ctx.setLineDash([]);
+
+        // Engraved zone emblem near top-left of each territory
+        ctx.font = 'bold 20px "Playfair Display", Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = 'rgba(254, 243, 199, 0.52)';
+        ctx.fillText(`${t(locale, z.nameKey)}  [Lv.${z.minLevel}–${z.maxLevel}]`, z.x + 28, z.y + 42);
+        ctx.restore();
+      }
     }
 
     if (map.id === 'tong_kim') {
@@ -178,8 +239,8 @@ export class InkRenderer {
     ctx.scale(zoom, zoom);
     ctx.translate(-state.cameraX, -state.cameraY);
 
-    // 1. Real Painted Scenic Map
-    this.drawMapGround(ctx, map, state.time);
+    // 1. Real Painted Scenic Map + Multi-Zone Territories
+    this.drawMapGround(ctx, map, state.time, locale);
 
     // 2. Glowing Auto-Path Trail (when riding/walking to Quest objective!)
     if (state.autoPath?.active) {
@@ -268,7 +329,8 @@ export class InkRenderer {
       ctx.restore();
     }
 
-    // 6. Ground Loot & Encounter Scroll
+    // 6. Ground Loot, World Treasure Chests & Encounter Scroll
+    for (const ch of state.chests) drawWorldChest(ctx, ch, state.time);
     for (const lt of state.loot) drawGroundLoot(ctx, lt, state.time);
 
     if (state.encounterNode) {
@@ -294,9 +356,18 @@ export class InkRenderer {
       ctx.restore();
     }
 
-    // 7. Y-Sorted Illustrated Entities
+    // 7. Y-Sorted Living Landmarks & Illustrated 3D-Shaded Entities
     type RenderItem = { y: number; draw: () => void };
     const queue: RenderItem[] = [];
+
+    if (map.landmarks) {
+      for (const lm of map.landmarks) {
+        queue.push({
+          y: lm.y,
+          draw: () => drawLandmark(ctx, lm, state.time),
+        });
+      }
+    }
 
     for (const npc of map.npcs) {
       const near = Math.hypot(state.player.x - npc.x, state.player.y - npc.y) < 92;
@@ -315,7 +386,7 @@ export class InkRenderer {
 
     queue.push({
       y: state.player.y,
-      draw: () => drawPlayerSprite(ctx, state.player, state.playerMotion, state.time),
+      draw: () => drawPlayerSprite(ctx, state.player, state.playerMotion, state.rageActiveTimer > 0, state.time),
     });
 
     queue.sort((a, b) => a.y - b.y);

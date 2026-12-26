@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DUNGEON_LIST, DUNGEON_MAP_ORDER, getDungeonDropOdds } from '../../data/dungeons';
+import { FIELD_MAP_IDS, MAPS } from '../../data/maps';
 import { createInitialPlayer, validateAndMigrateSave } from '../persistence/save';
 import type { DungeonDifficulty, GameEvent } from '../types';
 import { WorldSimulation } from './engine';
@@ -137,5 +138,41 @@ describe('Currency Economy, Marketplace Auction Tiers & Save v2->v3 Migration', 
       expect(res.data.player.storyFlags).toEqual([]);
       expect(res.data.player.sideQuests.sq_luc_thanh_y.accepted).toBe(false);
     }
+  });
+});
+
+describe('v4.0 Huge Multi-Zone Maps, Treasure Chests, Minimap Click & Rage Overdrive', () => {
+  it('expands all 4 field maps to 3600x2400 with 4 tiered monster zones and spawns chests', () => {
+    for (const mapId of FIELD_MAP_IDS) {
+      const m = MAPS[mapId];
+      expect(m.width).toBe(3600);
+      expect(m.height).toBe(2400);
+      expect(m.zones?.length).toBe(4);
+      expect(m.zones![3].minLevel).toBeGreaterThan(m.zones![0].maxLevel - 1);
+    }
+
+    const p = createInitialPlayer('Khám Phá', 'vo_dang');
+    const sim = new WorldSimulation(p);
+    sim.switchMap('thanh_thanh');
+    expect(sim.state.chests.length).toBe(4);
+    expect(sim.state.enemies.length).toBeGreaterThanOrEqual(16);
+  });
+
+  it('activates Rage Overdrive at 100 rage and supports click-to-move on Minimap', () => {
+    const p = createInitialPlayer('Cuồng Long', 'cai_bang');
+    const sim = new WorldSimulation(p);
+    sim.switchMap('thanh_thanh');
+
+    sim.navigateToWorldPoint(2400, 1600);
+    expect(sim.state.autoPath?.active).toBe(true);
+    expect(sim.state.autoPath?.targetX).toBe(2400);
+
+    const events: GameEvent[] = [];
+    expect(sim.triggerRageOverdrive(events)).toBe(false);
+    sim.state.rage = 100;
+    expect(sim.triggerRageOverdrive(events)).toBe(true);
+    expect(sim.state.rage).toBe(0);
+    expect(sim.state.rageActiveTimer).toBe(8);
+    expect(events.some((e) => e.type === 'rage_burst')).toBe(true);
   });
 });

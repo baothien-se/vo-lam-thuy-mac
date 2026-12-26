@@ -13,6 +13,7 @@ import { WorldSimulation } from '../game/sim/engine';
 import type {
   ActiveBanter,
   AudioSettings,
+  CombatLogEntry,
   DungeonDifficulty,
   DungeonId,
   GameEvent,
@@ -63,6 +64,8 @@ interface GameStoreState {
   activeEncounterId: string | null;
   activeCutsceneId: string | null;
   activeBanter: ActiveBanter | null;
+  zoneBanner: { zoneNameKey: string; minLevel: number; maxLevel: number } | null;
+  combatLog: CombatLogEntry[];
   modeResult: 'tong_kim' | 'loi_dai' | 'dungeon' | null;
   toasts: ToastItem[];
   version: number;
@@ -85,6 +88,8 @@ interface GameStoreState {
   claimSideQuest: (id: SideQuestId) => void;
   interactNearby: () => void;
   startQuestAutoPath: () => void;
+  navigateMinimap: (worldX: number, worldY: number) => void;
+  triggerRageOverdrive: () => void;
   toggleAutoCombat: () => void;
   toggleMount: () => void;
   unlockOrSelectMount: (id: MountId) => void;
@@ -129,6 +134,12 @@ interface GameStoreState {
 
 let toastSeq = 1;
 let banterSeq = 1;
+let logSeq = 1;
+
+function nowTimeStr(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
 
 function resolveThemeForSim(sim: WorldSimulation): void {
   const map = MAPS[sim.state.mapId];
@@ -162,6 +173,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeEncounterId: null,
   activeCutsceneId: null,
   activeBanter: null,
+  zoneBanner: null,
+  combatLog: [],
   modeResult: null,
   toasts: [],
   version: 0,
@@ -216,6 +229,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeNpc: null,
       activeEncounterId: null,
       activeCutsceneId: 'ch1_intro',
+      zoneBanner: null,
+      combatLog: [
+        {
+          id: logSeq++,
+          text: t(get().locale, 'hud.combatLogWelcome'),
+          tone: 'gold',
+          timeLabel: nowTimeStr(),
+        },
+      ],
       modeResult: null,
       savedPreview: loadFromStorage(),
       version: get().version + 1,
@@ -238,6 +260,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeNpc: null,
       activeEncounterId: null,
       activeCutsceneId: null,
+      zoneBanner: null,
+      combatLog: [
+        {
+          id: logSeq++,
+          text: t(get().locale, 'hud.combatLogWelcome'),
+          tone: 'gold',
+          timeLabel: nowTimeStr(),
+        },
+      ],
       modeResult: null,
       version: get().version + 1,
     });
@@ -267,6 +298,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     if (events.length > 0) {
       audioManager.handleGameEvents(events);
+      const newLogs: CombatLogEntry[] = [];
       for (const ev of events) {
         if (ev.type === 'toast') {
           const translatedParams: Record<string, string | number> = {};
@@ -275,7 +307,39 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               translatedParams[k] = typeof v === 'string' && v.includes('.') ? t(locale, v) : v;
             }
           }
-          pushToast(t(locale, ev.key, translatedParams), ev.tone ?? 'info');
+          const msg = t(locale, ev.key, translatedParams);
+          pushToast(msg, ev.tone ?? 'info');
+          newLogs.push({ id: logSeq++, text: msg, tone: ev.tone ?? 'info', timeLabel: nowTimeStr() });
+        } else if (ev.type === 'zone_enter') {
+          set({
+            zoneBanner: {
+              zoneNameKey: ev.zoneNameKey,
+              minLevel: ev.minLevel,
+              maxLevel: ev.maxLevel,
+            },
+          });
+          newLogs.push({
+            id: logSeq++,
+            text: t(locale, 'hud.zoneEntered', {
+              zone: t(locale, ev.zoneNameKey),
+              min: ev.minLevel,
+              max: ev.maxLevel,
+            }),
+            tone: 'info',
+            timeLabel: nowTimeStr(),
+          });
+          setTimeout(() => {
+            set((s) => (s.zoneBanner?.zoneNameKey === ev.zoneNameKey ? { zoneBanner: null } : {}));
+          }, 3200);
+        } else if (ev.type === 'loot_pickup') {
+          const itemLabel = t(locale, ev.labelKey);
+          const text = ev.amount ? `+${ev.amount} ${itemLabel}` : `+ ${itemLabel}`;
+          newLogs.push({
+            id: logSeq++,
+            text,
+            tone: ev.rarity === 'legendary' || ev.rarity === 'epic' ? 'gold' : 'success',
+            timeLabel: nowTimeStr(),
+          });
         } else if (ev.type === 'encounter_open') {
           audioManager.playUiScroll();
           set({ activeEncounterId: ev.encounterId });
@@ -293,6 +357,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               tone: ev.tone ?? 'boss',
             },
           });
+          newLogs.push({
+            id: logSeq++,
+            text: `${t(locale, ev.speakerKey)}: "${t(locale, ev.textKey)}"`,
+            tone: 'story',
+            timeLabel: nowTimeStr(),
+          });
           setTimeout(() => {
             set((s) => (s.activeBanter?.id === bid ? { activeBanter: null } : {}));
           }, 5200);
@@ -306,8 +376,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           set({ modeResult: ev.mode });
           get().saveNow(true);
         } else if (ev.type === 'level_up') {
+          newLogs.push({
+            id: logSeq++,
+            text: `★ ${t(locale, 'canvas.levelUp')} Lv.${ev.level}!`,
+            tone: 'gold',
+            timeLabel: nowTimeStr(),
+          });
           get().saveNow(true);
         }
+      }
+      if (newLogs.length > 0) {
+        set((s) => ({ combatLog: [...s.combatLog, ...newLogs].slice(-28) }));
       }
     }
 
@@ -428,6 +507,24 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const events: GameEvent[] = [];
     sim.startQuestAutoPath(events);
     set({ activePanel: null, activeNpc: null });
+    get().syncHud(events);
+  },
+
+  navigateMinimap: (worldX, worldY) => {
+    const sim = get().sim;
+    if (!sim) return;
+    audioManager.playUiClick();
+    sim.navigateToWorldPoint(worldX, worldY);
+    set({ hud: sim.getHudSnapshot() });
+  },
+
+  triggerRageOverdrive: () => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.triggerRageOverdrive(events)) {
+      audioManager.playEnhance(true);
+    }
     get().syncHud(events);
   },
 
@@ -889,6 +986,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       activeNpc: null,
       activeEncounterId: null,
       activeCutsceneId: null,
+      zoneBanner: null,
+      combatLog: [
+        {
+          id: logSeq++,
+          text: t(get().locale, 'hud.combatLogWelcome'),
+          tone: 'gold',
+          timeLabel: nowTimeStr(),
+        },
+      ],
       modeResult: null,
     });
   },

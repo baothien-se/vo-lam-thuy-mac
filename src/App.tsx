@@ -5,6 +5,8 @@ import { InkRenderer } from './game/render/renderer';
 import { useGameStore } from './store/useGameStore';
 import { SkillWheel } from './ui/controls/SkillWheel';
 import { VirtualJoystick } from './ui/controls/VirtualJoystick';
+import { useIsTouchMobile } from './ui/hooks/useIsTouchMobile';
+import { BottomActionBar } from './ui/hud/BottomActionBar';
 import { GameHud } from './ui/hud/GameHud';
 import { CharacterPanel } from './ui/panels/CharacterPanel';
 import { DungeonPanel } from './ui/panels/DungeonPanel';
@@ -24,6 +26,7 @@ import { TitleScreen } from './ui/screens/TitleScreen';
 export default function App() {
   const screen = useGameStore((s) => s.screen);
   const activePanel = useGameStore((s) => s.activePanel);
+  const isTouchMobile = useIsTouchMobile();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<InkRenderer | null>(null);
 
@@ -50,6 +53,7 @@ export default function App() {
       onToggleAuto: () => useGameStore.getState().toggleAutoCombat(),
       onToggleMount: () => useGameStore.getState().toggleMount(),
       onAutoPathQuest: () => useGameStore.getState().startQuestAutoPath(),
+      onRageBurst: () => useGameStore.getState().triggerRageOverdrive(),
       onTogglePanel: (p) => useGameStore.getState().togglePanel(p),
       onEscape: () => {
         const s = useGameStore.getState();
@@ -154,8 +158,14 @@ export default function App() {
         className="block w-full h-full touch-none"
       />
       <GameHud />
-      <VirtualJoystick />
-      <SkillWheel />
+      {isTouchMobile ? (
+        <>
+          <VirtualJoystick />
+          <SkillWheel />
+        </>
+      ) : (
+        <BottomActionBar />
+      )}
 
       {activePanel === 'inventory' && <InventoryPanel />}
       {activePanel === 'character' && <CharacterPanel />}

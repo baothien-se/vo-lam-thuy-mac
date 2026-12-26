@@ -6,6 +6,7 @@ export interface HotkeyCallbacks {
   onToggleAuto: () => void;
   onToggleMount: () => void;
   onAutoPathQuest: () => void;
+  onRageBurst: () => void;
   onTogglePanel: (
     panel: 'inventory' | 'character' | 'manuals' | 'map' | 'settings' | 'mounts' | 'market' | 'dungeon' | 'story'
   ) => void;
@@ -48,6 +49,7 @@ export class InputManager {
       else if (code === 'KeyZ') this.callbacks?.onToggleAuto();
       else if (code === 'KeyT') this.callbacks?.onToggleMount();
       else if (code === 'KeyG') this.callbacks?.onAutoPathQuest();
+      else if (code === 'KeyX') this.callbacks?.onRageBurst();
       else if (code === 'KeyB') this.callbacks?.onTogglePanel('inventory');
       else if (code === 'KeyC') this.callbacks?.onTogglePanel('character');
       else if (code === 'KeyV') this.callbacks?.onTogglePanel('manuals');

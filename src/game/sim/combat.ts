@@ -80,6 +80,7 @@ export function tryBreakChannel(
   world.cinematicFlashTimer = Math.max(world.cinematicFlashTimer, 0.24);
   world.cinematicCalloutKey = 'canvas.break';
   world.player.statsTracked.breaks += 1;
+  world.rage = Math.min(100, world.rage + 16);
   events.push({ type: 'break', x: enemy.x, y: enemy.y, staggered });
   return true;
 }
@@ -115,6 +116,7 @@ export function triggerElementalReaction(
 ): void {
   const atk = world.derived.atk;
   world.player.statsTracked.reactions += 1;
+  world.rage = Math.min(100, world.rage + 14);
   world.shakeTimer = Math.max(world.shakeTimer, 0.16);
   world.shakeIntensity = Math.max(world.shakeIntensity, 6);
   events.push({ type: 'reaction', x: enemy.x, y: enemy.y, reactionId, a, b });
@@ -256,12 +258,15 @@ export function applyPlayerHitToEnemy(
   const defFactor = 100 / (100 + effDef);
 
   const forcedCrit = world.player.guaranteedCritTimer > 0 && !opts.isReactionDmg;
-  const critChance = Math.min(0.95, world.derived.critRate + mod.critBonus);
+  const overdriveCrit = world.rageActiveTimer > 0 ? 0.25 : 0;
+  const critChance = Math.min(0.95, world.derived.critRate + mod.critBonus + overdriveCrit);
   const crit = forcedCrit || rng() < critChance;
   if (forcedCrit) world.player.guaranteedCritTimer = 0;
 
   const counterBuff = world.player.counterBuffTimer > 0 ? 1.5 : 1.0;
   const staggerMult = enemy.staggerTimer > 0 ? 1.45 : 1.0;
+  const comboMult = 1 + Math.min(0.25, world.comboCount * 0.01);
+  const overdriveDmg = world.rageActiveTimer > 0 ? 1.35 : 1.0;
   const variance = 0.94 + rng() * 0.12;
 
   const dealt = Math.max(
@@ -273,12 +278,20 @@ export function applyPlayerHitToEnemy(
         (crit ? world.derived.critDmg : 1.0) *
         counterBuff *
         staggerMult *
+        comboMult *
+        overdriveDmg *
         variance
     )
   );
 
   enemy.hp = Math.max(0, enemy.hp - dealt);
   enemy.hitFlash = 0.12;
+  world.targetEnemyUid = enemy.uid;
+  world.comboCount += 1;
+  world.comboTimer = 4.8;
+  if (world.rageActiveTimer <= 0) {
+    world.rage = Math.min(100, world.rage + (crit ? 6 : 4));
+  }
 
   const totalLifesteal = world.derived.lifesteal + (opts.lifestealBonus ?? 0);
   if (totalLifesteal > 0) {
@@ -402,6 +415,7 @@ export function tryPerfectDodge(world: WorldState, events: GameEvent[]): boolean
       p.dashCharges = Math.min(world.derived.maxDashCharges, p.dashCharges + 1);
       p.counterBuffTimer = 3.5;
       p.statsTracked.perfectDodges += 1;
+      world.rage = Math.min(100, world.rage + 18);
       events.push({ type: 'perfect_dodge', x: p.x, y: p.y });
       return true;
     }

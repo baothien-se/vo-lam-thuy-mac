@@ -32,6 +32,7 @@ import type {
 } from '../types';
 import { resolveObstacleCollision, runPlayerAutoCombat, updateEnemyAI } from './ai';
 import { applyEnemyHitToPlayer, applyPlayerHitToEnemy, dist, nextUid } from './combat';
+import { getElementCombatModifier } from './elements';
 import {
   attemptEnhance,
   generateEquipment,
@@ -78,9 +79,18 @@ export class WorldSimulation {
         attackAnimSlot: 'basic',
         attackAnimAngle: 0,
         dustTimer: 0,
+        trail: [],
+        levelUpPillarTimer: 0,
       },
       derived,
       mapId: map.id,
+      currentZoneId: null,
+      comboCount: 0,
+      comboTimer: 0,
+      rage: 0,
+      rageActiveTimer: 0,
+      targetEnemyUid: null,
+      chests: [],
       time: 0,
       timeScale: 1,
       slowMoTimer: 0,
@@ -209,9 +219,61 @@ export class WorldSimulation {
     return { x: map.width * 0.65, y: map.height * 0.5 };
   }
 
+  private randomPositionInZone(
+    mapId: MapId,
+    zone: { x: number; y: number; w: number; h: number }
+  ): { x: number; y: number } {
+    const map = MAPS[mapId];
+    for (let i = 0; i < 10; i++) {
+      const x = zone.x + 110 + Math.random() * Math.max(80, zone.w - 220);
+      const y = zone.y + 110 + Math.random() * Math.max(80, zone.h - 220);
+      if (dist(x, y, this.state.player.x, this.state.player.y) > 220) {
+        return resolveObstacleCollision(x, y, 28, map);
+      }
+    }
+    return resolveObstacleCollision(zone.x + zone.w * 0.5, zone.y + zone.h * 0.5, 28, map);
+  }
+
   private populateInitialField(): void {
     const map = MAPS[this.state.mapId];
     if (map.mode !== 'field' || map.mobIds.length === 0) return;
+
+    this.state.chests = [];
+
+    if (map.zones && map.zones.length > 0) {
+      for (const z of map.zones) {
+        const mobCount = z.isBossZone ? 4 : 5;
+        for (let i = 0; i < mobCount; i++) {
+          const id = z.mobIds[i % z.mobIds.length];
+          const lv = z.minLevel + Math.floor(Math.random() * (z.maxLevel - z.minLevel + 1));
+          const pos = this.randomPositionInZone(map.id, z);
+          this.state.enemies.push(this.createEnemyFromTemplate(ENEMY_TEMPLATES[id], pos.x, pos.y, 'enemy', lv));
+        }
+        if (z.eliteId) {
+          const pos = this.randomPositionInZone(map.id, z);
+          this.state.enemies.push(
+            this.createEnemyFromTemplate(ENEMY_TEMPLATES[z.eliteId], pos.x, pos.y, 'enemy', z.maxLevel)
+          );
+        }
+        // Scatter an interactive exploration Treasure Chest in each zone!
+        const chestPos = resolveObstacleCollision(
+          z.x + z.w * (0.3 + Math.random() * 0.45),
+          z.y + z.h * (0.3 + Math.random() * 0.45),
+          24,
+          map
+        );
+        this.state.chests.push({
+          uid: nextUid('ch'),
+          x: chestPos.x,
+          y: chestPos.y,
+          tier: z.isBossZone || z.eliteId ? 'gold' : 'common',
+          opened: false,
+          respawnTimer: 0,
+        });
+      }
+      return;
+    }
+
     for (let i = 0; i < 7; i++) {
       const id = map.mobIds[i % map.mobIds.length];
       const pos = this.randomFieldPosition(map.id);
@@ -221,6 +283,59 @@ export class WorldSimulation {
       const pos = this.randomFieldPosition(map.id);
       this.state.enemies.push(this.createEnemyFromTemplate(ENEMY_TEMPLATES[map.eliteId], pos.x, pos.y));
     }
+  }
+
+  navigateToWorldPoint(worldX: number, worldY: number): void {
+    const map = MAPS[this.state.mapId];
+    const p = this.state.player;
+    const tx = Math.max(60, Math.min(map.width - 60, worldX));
+    const ty = Math.max(60, Math.min(map.height - 60, worldY));
+    if (p.activeMount && !map.safeZone && dist(p.x, p.y, tx, ty) > 260) {
+      p.mounted = true;
+    }
+    this.state.autoPath = {
+      active: true,
+      targetMap: this.state.mapId,
+      targetX: tx,
+      targetY: ty,
+      arriveAction: 'none',
+      guideKey: 'quest.autoGoing',
+    };
+  }
+
+  triggerRageOverdrive(events: GameEvent[]): boolean {
+    if (this.state.rage < 100 || this.state.rageActiveTimer > 0) return false;
+    const p = this.state.player;
+    const elem = SECTS[p.sect].element;
+    this.state.rage = 0;
+    this.state.rageActiveTimer = 8.0;
+    p.hp = Math.min(this.state.derived.maxHp, p.hp + Math.round(this.state.derived.maxHp * 0.18));
+    p.mp = Math.min(this.state.derived.maxMp, p.mp + Math.round(this.state.derived.maxMp * 0.35));
+    this.state.shakeTimer = Math.max(this.state.shakeTimer, 0.32);
+    this.state.shakeIntensity = Math.max(this.state.shakeIntensity, 11);
+    this.state.cinematicFlashTimer = 0.34;
+    this.state.cinematicCalloutKey = 'canvas.rageBurst';
+    events.push({ type: 'rage_burst', x: p.x, y: p.y, element: elem });
+    events.push({ type: 'toast', key: 'toast.rageBurst', tone: 'gold' });
+
+    // Elemental shockwave hits & marks all nearby foes!
+    for (const e of this.state.enemies) {
+      if (e.faction === 'enemy' && e.hp > 0 && dist(p.x, p.y, e.x, e.y) <= 240) {
+        applyPlayerHitToEnemy(
+          this.state,
+          e,
+          {
+            element: elem,
+            damage: this.state.derived.atk * 2.1,
+            postureDamage: 45,
+            interrupt: true,
+            stunDuration: 1.0,
+          },
+          events
+        );
+      }
+    }
+    return true;
   }
 
   switchMap(mapId: MapId): void {
@@ -239,6 +354,10 @@ export class WorldSimulation {
     this.state.encounterNode = null;
     this.state.activeEncounterId = null;
     this.state.autoPath = null;
+    this.state.currentZoneId = null;
+    this.state.targetEnemyUid = null;
+    this.state.chests = [];
+    this.state.playerMotion.trail = [];
     this.state.bossMeter = 0;
     this.state.bossActive = false;
     this.state.tongKim = this.makeEmptyTongKim();
@@ -1580,8 +1699,19 @@ export class WorldSimulation {
     const map = MAPS[this.state.mapId];
     this.state.derived = computeDerivedStats(p);
 
+    const cdTick = this.state.rageActiveTimer > 0 ? dt * 1.45 : dt;
     for (const slot of ['basic', 's1', 's2', 'ult'] as SkillSlot[]) {
-      p.cooldowns[slot] = Math.max(0, p.cooldowns[slot] - dt);
+      p.cooldowns[slot] = Math.max(0, p.cooldowns[slot] - cdTick);
+    }
+    if (this.state.comboTimer > 0) {
+      this.state.comboTimer = Math.max(0, this.state.comboTimer - dt);
+      if (this.state.comboTimer === 0) this.state.comboCount = 0;
+    }
+    if (this.state.rageActiveTimer > 0) {
+      this.state.rageActiveTimer = Math.max(0, this.state.rageActiveTimer - dt);
+    }
+    if (this.state.playerMotion.levelUpPillarTimer > 0) {
+      this.state.playerMotion.levelUpPillarTimer = Math.max(0, this.state.playerMotion.levelUpPillarTimer - dt);
     }
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     if (p.comboResetTimer > 0) {
@@ -1720,6 +1850,62 @@ export class WorldSimulation {
     this.state.playerMotion.speedRatio = Math.min(1.5, speedMag / Math.max(1, this.state.derived.moveSpeed));
     if (speedMag > 15) {
       this.state.playerMotion.walkCycle += dt * (p.mounted ? 13.5 : 10.5) * Math.min(1.3, this.state.playerMotion.speedRatio);
+      const lastPt = this.state.playerMotion.trail[0];
+      if (!lastPt || dist(lastPt.x, lastPt.y, p.x, p.y) >= 10) {
+        this.state.playerMotion.trail.unshift({ x: p.x, y: p.y, age: 0 });
+        if (this.state.playerMotion.trail.length > 14) this.state.playerMotion.trail.pop();
+      }
+    }
+    for (let i = this.state.playerMotion.trail.length - 1; i >= 0; i--) {
+      this.state.playerMotion.trail[i].age += dt;
+      if (this.state.playerMotion.trail[i].age > 0.45) this.state.playerMotion.trail.splice(i, 1);
+    }
+
+    // Zone Entry Detection across huge multi-zone maps!
+    if (map.zones && map.zones.length > 0) {
+      const z = map.zones.find(
+        (zn) => p.x >= zn.x && p.x <= zn.x + zn.w && p.y >= zn.y && p.y <= zn.y + zn.h
+      );
+      if (z && z.id !== this.state.currentZoneId) {
+        this.state.currentZoneId = z.id;
+        events.push({
+          type: 'zone_enter',
+          zoneNameKey: z.nameKey,
+          minLevel: z.minLevel,
+          maxLevel: z.maxLevel,
+        });
+      }
+    }
+
+    // Interactive World Exploration Treasure Chests
+    for (const ch of this.state.chests) {
+      if (ch.opened) {
+        ch.respawnTimer -= dt;
+        if (ch.respawnTimer <= 0) ch.opened = false;
+        continue;
+      }
+      if (dist(p.x, p.y, ch.x, ch.y) <= 56) {
+        ch.opened = true;
+        ch.respawnTimer = 75;
+        const isGold = ch.tier === 'gold';
+        const silver = isGold ? 180 + p.level * 16 : 80 + p.level * 9;
+        const knb = isGold ? 12 : 4;
+        p.silver += silver;
+        p.knb += knb;
+        p.huyenTinhTiers[0] += isGold ? 2 : 1;
+        p.huyenTinh = p.huyenTinhTiers[0];
+        if (isGold) p.maThao += 2;
+        if (isGold && p.inventory.length < 40 && Math.random() < 0.55) {
+          p.inventory.push(generateEquipment(Math.max(p.level, map.minLevel), Math.random() < 0.3 ? 'epic' : 'rare'));
+        }
+        events.push({ type: 'chest_open', x: ch.x, y: ch.y, tier: ch.tier, silver, knb });
+        events.push({
+          type: 'toast',
+          key: 'toast.chestOpened',
+          params: { silver, knb },
+          tone: 'gold',
+        });
+      }
     }
 
     const resolveAimAngle = (): number => {
@@ -1910,16 +2096,31 @@ export class WorldSimulation {
       }
     }
 
-    // Field Spawning & Encounters
+    // Field Spawning & Encounters (Multi-zone scaling across huge 3600x2400 maps!)
     if (map.mode === 'field') {
       this.state.mobSpawnTimer -= dt;
       const normalCount = this.state.enemies.filter((e) => e.faction === 'enemy' && e.tier !== 'boss').length;
-      if (this.state.mobSpawnTimer <= 0 && normalCount < 9) {
-        this.state.mobSpawnTimer = 3.2;
-        const spawnElite = map.eliteId && Math.random() < 0.18 && !this.state.enemies.some((e) => e.tier === 'elite');
-        const id = spawnElite && map.eliteId ? map.eliteId : map.mobIds[Math.floor(Math.random() * map.mobIds.length)];
-        const pos = this.randomFieldPosition(map.id);
-        this.state.enemies.push(this.createEnemyFromTemplate(ENEMY_TEMPLATES[id], pos.x, pos.y));
+      const cap = map.zones ? 20 : 9;
+      if (this.state.mobSpawnTimer <= 0 && normalCount < cap) {
+        this.state.mobSpawnTimer = 2.6;
+        if (map.zones && map.zones.length > 0) {
+          const z = map.zones[Math.floor(Math.random() * map.zones.length)];
+          const spawnElite =
+            z.eliteId &&
+            Math.random() < 0.18 &&
+            this.state.enemies.filter((e) => e.tier === 'elite').length < 3;
+          const id = spawnElite && z.eliteId ? z.eliteId : z.mobIds[Math.floor(Math.random() * z.mobIds.length)];
+          const lv = spawnElite
+            ? z.maxLevel
+            : z.minLevel + Math.floor(Math.random() * (z.maxLevel - z.minLevel + 1));
+          const pos = this.randomPositionInZone(map.id, z);
+          this.state.enemies.push(this.createEnemyFromTemplate(ENEMY_TEMPLATES[id], pos.x, pos.y, 'enemy', lv));
+        } else {
+          const spawnElite = map.eliteId && Math.random() < 0.18 && !this.state.enemies.some((e) => e.tier === 'elite');
+          const id = spawnElite && map.eliteId ? map.eliteId : map.mobIds[Math.floor(Math.random() * map.mobIds.length)];
+          const pos = this.randomFieldPosition(map.id);
+          this.state.enemies.push(this.createEnemyFromTemplate(ENEMY_TEMPLATES[id], pos.x, pos.y));
+        }
       }
 
       if (!this.state.encounterNode) {
@@ -2097,6 +2298,26 @@ export class WorldSimulation {
 
     const cdScale = 1 - d.cdReduction;
 
+    const currentZoneObj =
+      map.zones?.find((z) => z.id === this.state.currentZoneId) ??
+      map.zones?.find((z) => p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h) ??
+      null;
+
+    const targetEnemy =
+      (this.state.targetEnemyUid
+        ? this.state.enemies.find((e) => e.uid === this.state.targetEnemyUid && e.hp > 0 && e.faction === 'enemy')
+        : null) ?? null;
+
+    const activeSideQuests = (Object.keys(SIDE_QUESTS) as SideQuestId[])
+      .filter((id) => p.sideQuests[id]?.accepted && !p.sideQuests[id]?.completed)
+      .map((id) => ({
+        id,
+        titleKey: SIDE_QUESTS[id].titleKey,
+        progress: p.sideQuests[id].progress,
+        target: SIDE_QUESTS[id].targetCount,
+        ready: p.sideQuests[id].progress >= SIDE_QUESTS[id].targetCount,
+      }));
+
     return {
       name: p.name,
       sect: p.sect,
@@ -2131,6 +2352,28 @@ export class WorldSimulation {
       combatPower: d.combatPower,
       mapId: this.state.mapId,
       safeZone: map.safeZone,
+      playerX: Math.round(p.x),
+      playerY: Math.round(p.y),
+      currentZone: currentZoneObj
+        ? { nameKey: currentZoneObj.nameKey, minLevel: currentZoneObj.minLevel, maxLevel: currentZoneObj.maxLevel }
+        : null,
+      comboCount: this.state.comboCount,
+      comboTimer: this.state.comboTimer,
+      rage: Math.round(this.state.rage),
+      rageActiveTimer: this.state.rageActiveTimer,
+      selectedTarget:
+        targetEnemy && targetEnemy.tier !== 'boss' && targetEnemy.tier !== 'loi_dai_master'
+          ? {
+              nameKey: targetEnemy.nameKey,
+              spriteKey: targetEnemy.spriteKey,
+              element: targetEnemy.element,
+              level: targetEnemy.level,
+              tier: targetEnemy.tier,
+              hp: Math.round(targetEnemy.hp),
+              maxHp: targetEnemy.maxHp,
+              relation: getElementCombatModifier(sect.element, targetEnemy.element).relation,
+            }
+          : null,
       bossMeter: Math.round(this.state.bossMeter),
       activeMount: p.activeMount,
       mounted: p.mounted,
@@ -2169,19 +2412,44 @@ export class WorldSimulation {
       questTitleKey: q.titleKey,
       questDescKey: q.descKey,
       questGuideKey: q.guideKey,
+      questTargetMap: q.targetMap,
+      questRewards: {
+        exp: q.rewardExp,
+        silver: q.rewardSilver,
+        knb: q.rewardKnb,
+        tinh: q.rewardTinh,
+        chanKhi: q.rewardChanKhi,
+        manualId: q.rewardManual,
+        mountId: q.rewardMount,
+      },
       questProgress: p.questProgress,
       questTarget: q.targetCount,
       questReady: p.questProgress >= q.targetCount,
+      activeSideQuests,
       tongKim: { ...this.state.tongKim },
       loiDai: { ...this.state.loiDai },
       dungeon: { ...this.state.dungeon },
       minimap: {
+        mapId: map.id,
+        bgImage: map.bgImage,
         width: map.width,
         height: map.height,
         playerX: p.x,
         playerY: p.y,
+        playerFacing: p.facing,
+        zones: (map.zones ?? []).map((z) => ({
+          nameKey: z.nameKey,
+          minLevel: z.minLevel,
+          maxLevel: z.maxLevel,
+          x: z.x,
+          y: z.y,
+          w: z.w,
+          h: z.h,
+          isBossZone: z.isBossZone,
+        })),
+        chests: this.state.chests.filter((c) => !c.opened).map((c) => ({ x: c.x, y: c.y, tier: c.tier })),
         enemies: this.state.enemies.map((e) => ({ x: e.x, y: e.y, tier: e.tier, faction: e.faction })),
-        npcs: map.npcs.map((n) => ({ x: n.x, y: n.y })),
+        npcs: map.npcs.map((n) => ({ x: n.x, y: n.y, nameKey: n.nameKey })),
         encounter: this.state.encounterNode
           ? { x: this.state.encounterNode.x, y: this.state.encounterNode.y }
           : null,
