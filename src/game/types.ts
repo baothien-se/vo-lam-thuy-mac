@@ -576,9 +576,16 @@ export interface WorldChest {
 
 export interface CombatLogEntry {
   id: number;
+  channel: 'system' | 'combat' | 'world' | 'loot';
   text: string;
   tone: 'info' | 'gold' | 'danger' | 'success' | 'story';
   timeLabel: string;
+}
+
+export interface GainFeedItem {
+  id: number;
+  text: string;
+  tone: 'exp' | 'item' | 'currency';
 }
 
 export interface MapDef {
@@ -871,6 +878,9 @@ export interface WorldState {
   rageActiveTimer: number; // >0 means Elemental Overdrive active!
   targetEnemyUid: string | null;
   chests: WorldChest[];
+  onlineGiftTimer: number; // seconds until next Quà Online chest is claimable
+  onlineGiftCount: number;
+  dailyCheckinClaimed: boolean;
   time: number;
   timeScale: number;
   slowMoTimer: number;
@@ -962,6 +972,9 @@ export interface HudSnapshot {
   comboTimer: number;
   rage: number;
   rageActiveTimer: number;
+  onlineGiftTimer: number;
+  onlineGiftReady: boolean;
+  dailyCheckinClaimed: boolean;
   selectedTarget: {
     nameKey: string;
     spriteKey: string;

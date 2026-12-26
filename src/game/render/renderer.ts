@@ -145,7 +145,11 @@ export class InkRenderer {
       } else {
         ctx.drawImage(bgImg, 0, 0, map.width, map.height);
       }
-      ctx.fillStyle = 'rgba(14, 10, 8, 0.14)';
+      // Subtle sunlit golden-jade atmospheric sheen (bright & vivid like VLCM, never muddy!)
+      const sunGrad = ctx.createRadialGradient(map.width * 0.28, map.height * 0.2, 80, map.width * 0.5, map.height * 0.5, map.width * 0.85);
+      sunGrad.addColorStop(0, 'rgba(255, 248, 214, 0.08)');
+      sunGrad.addColorStop(1, 'rgba(10, 24, 22, 0.06)');
+      ctx.fillStyle = sunGrad;
       ctx.fillRect(0, 0, map.width, map.height);
     } else {
       ctx.fillStyle = pal.bgBase;
@@ -234,10 +238,21 @@ export class InkRenderer {
     }
 
     const zoom = this.width < 640 ? 0.76 : 0.96;
+    const halfViewW = (this.width * 0.5) / zoom;
+    const halfViewH = (this.height * 0.5) / zoom;
+    const camX =
+      map.width > halfViewW * 2
+        ? Math.max(halfViewW, Math.min(map.width - halfViewW, state.cameraX))
+        : map.width * 0.5;
+    const camY =
+      map.height > halfViewH * 2
+        ? Math.max(halfViewH, Math.min(map.height - halfViewH, state.cameraY))
+        : map.height * 0.5;
+
     ctx.save();
     ctx.translate(this.width * 0.5 + shakeX, this.height * 0.5 + shakeY);
     ctx.scale(zoom, zoom);
-    ctx.translate(-state.cameraX, -state.cameraY);
+    ctx.translate(-camX, -camY);
 
     // 1. Real Painted Scenic Map + Multi-Zone Territories
     this.drawMapGround(ctx, map, state.time, locale);
@@ -378,9 +393,10 @@ export class InkRenderer {
     }
 
     for (const enemy of state.enemies) {
+      const isTargeted = enemy.uid === state.targetEnemyUid;
       queue.push({
         y: enemy.y,
-        draw: () => drawEnemySprite(ctx, enemy, state.time, t(locale, enemy.nameKey)),
+        draw: () => drawEnemySprite(ctx, enemy, state.time, t(locale, enemy.nameKey), isTargeted),
       });
     }
 
@@ -398,7 +414,21 @@ export class InkRenderer {
 
     ctx.restore();
 
-    // 9. Ambient Petals / Bamboo / Snow / Embers
+    // 9. Drifting Volumetric Mountain Mist Clouds + Ambient Petals / Leaves / Snow
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const mx = ((state.time * (14 + i * 4) + i * 420) % (this.width + 520)) - 260;
+      const my = (i % 2 === 0 ? 0.18 : 0.72) * this.height + Math.sin(state.time * 0.35 + i) * 32;
+      const mist = ctx.createRadialGradient(mx, my, 20, mx, my, 240);
+      mist.addColorStop(0, 'rgba(235, 248, 245, 0.12)');
+      mist.addColorStop(0.55, 'rgba(220, 240, 236, 0.05)');
+      mist.addColorStop(1, 'rgba(220, 240, 236, 0)');
+      ctx.fillStyle = mist;
+      ctx.beginPath();
+      ctx.ellipse(mx, my, 260, 120, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
     this.decals.renderAmbientScreen(ctx, pal);
 
     // 10. Cinematic Crimson-Gold Flash on Perfect Dodge / Phá Chiêu / Ultimate

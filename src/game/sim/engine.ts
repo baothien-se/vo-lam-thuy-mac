@@ -91,6 +91,9 @@ export class WorldSimulation {
       rageActiveTimer: 0,
       targetEnemyUid: null,
       chests: [],
+      onlineGiftTimer: 45,
+      onlineGiftCount: 0,
+      dailyCheckinClaimed: false,
       time: 0,
       timeScale: 1,
       slowMoTimer: 0,
@@ -370,6 +373,41 @@ export class WorldSimulation {
     } else if (map.mode === 'field') {
       this.populateInitialField();
     }
+  }
+
+  claimOnlineGift(events: GameEvent[]): boolean {
+    if (this.state.onlineGiftTimer > 0) return false;
+    const p = this.state.player;
+    this.state.onlineGiftCount += 1;
+    const step = this.state.onlineGiftCount;
+    const silver = 180 + step * 80;
+    const knb = 12 + step * 4;
+    const tinh = 2;
+    p.silver += silver;
+    p.knb += knb;
+    p.huyenTinhTiers[0] += tinh;
+    p.huyenTinh = p.huyenTinhTiers[0];
+    this.state.onlineGiftTimer = 60;
+    events.push({
+      type: 'toast',
+      key: 'toast.onlineGiftClaimed',
+      params: { silver, knb, tinh },
+      tone: 'gold',
+    });
+    return true;
+  }
+
+  claimDailyCheckin(events: GameEvent[]): boolean {
+    if (this.state.dailyCheckinClaimed) return false;
+    const p = this.state.player;
+    this.state.dailyCheckinClaimed = true;
+    p.silver += 500;
+    p.knb += 35;
+    p.thongBao += 20;
+    p.dungeonKeys += 1;
+    p.maThao += 3;
+    events.push({ type: 'toast', key: 'toast.dailyClaimed', tone: 'gold' });
+    return true;
   }
 
   // ==================== DUNGEONS (3 Classic Multi-Stage Gauntlets) ====================
@@ -1713,6 +1751,9 @@ export class WorldSimulation {
     if (this.state.playerMotion.levelUpPillarTimer > 0) {
       this.state.playerMotion.levelUpPillarTimer = Math.max(0, this.state.playerMotion.levelUpPillarTimer - dt);
     }
+    if (this.state.onlineGiftTimer > 0) {
+      this.state.onlineGiftTimer = Math.max(0, this.state.onlineGiftTimer - dt);
+    }
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     if (p.comboResetTimer > 0) {
       p.comboResetTimer -= dt;
@@ -2361,6 +2402,9 @@ export class WorldSimulation {
       comboTimer: this.state.comboTimer,
       rage: Math.round(this.state.rage),
       rageActiveTimer: this.state.rageActiveTimer,
+      onlineGiftTimer: Math.ceil(this.state.onlineGiftTimer),
+      onlineGiftReady: this.state.onlineGiftTimer <= 0,
+      dailyCheckinClaimed: this.state.dailyCheckinClaimed,
       selectedTarget:
         targetEnemy && targetEnemy.tier !== 'boss' && targetEnemy.tier !== 'loi_dai_master'
           ? {

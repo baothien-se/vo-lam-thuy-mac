@@ -8,12 +8,10 @@ import { useIsTouchMobile } from '../hooks/useIsTouchMobile';
 export function Minimap({
   data,
   mapName,
-  zoneLabel,
   onOpenWorldMap,
 }: {
   data: HudSnapshot['minimap'];
   mapName: string;
-  zoneLabel: string | null;
   onOpenWorldMap: () => void;
 }) {
   const locale = useGameStore((s) => s.locale);
@@ -23,8 +21,8 @@ export function Minimap({
   const navigateMinimap = useGameStore((s) => s.navigateMinimap);
   const isMobile = useIsTouchMobile();
 
-  const w = isMobile ? 124 : 216;
-  const h = isMobile ? 84 : 146;
+  const w = isMobile ? 142 : 228;
+  const h = isMobile ? 82 : 140;
   const sx = w / data.width;
   const sy = h / data.height;
 
@@ -36,50 +34,44 @@ export function Minimap({
   };
 
   const deg = (data.playerFacing * 180) / Math.PI + 90;
+  const cx = Math.round(data.playerX / 10);
+  const cy = Math.round(data.playerY / 10);
 
   return (
-    <div className="ink-scroll-panel rounded-2xl overflow-hidden border border-amber-400/45 shadow-2xl">
-      {/* Crisp Map Header + Coords + Quick Audio/Settings */}
-      <div className="px-2.5 py-1.5 bg-stone-950/90 border-b border-amber-400/25 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-xs sm:text-[13px] font-bold text-amber-100 truncate">{mapName}</div>
-          <div className="text-[10px] sm:text-[11px] text-amber-300/80 truncate">
-            {zoneLabel ? `${zoneLabel} • ` : ''}({Math.round(data.playerX / 10)}, {Math.round(data.playerY / 10)})
-          </div>
+    <div className="vlcm-panel rounded-lg overflow-hidden shadow-2xl" style={{ width: w + 4 }}>
+      {/* Classic VLCM Coords + Map Name Header: "149:108 [Thanh Thành Sơn]" */}
+      <div className="px-2 py-1 bg-gradient-to-r from-[#123335] via-[#1c4b4d] to-[#112f31] border-b border-[#8c7a4b] flex items-center justify-between gap-1.5">
+        <div className="text-[11px] sm:text-xs font-bold text-amber-200 truncate">
+          <span className="text-emerald-300 font-extrabold mr-1">
+            {cx}:{cy}
+          </span>
+          [{mapName}]
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenWorldMap}
-            className="p-1.5 rounded-lg bg-stone-800/90 hover:bg-amber-600/30 border border-amber-400/35 text-amber-200 cursor-pointer"
-            title={`${t(locale, 'menu.map')} [M]`}
-          >
-            <Compass className="w-3.5 h-3.5" />
-          </button>
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => updateAudio({ muted: !audioSettings.muted })}
-            className="p-1.5 rounded-lg bg-stone-800/90 hover:bg-amber-600/30 border border-amber-400/35 text-amber-200 cursor-pointer"
+            className="p-1 rounded bg-[#0c2022] hover:bg-[#1e4a4c] border border-[#6ca69c]/50 text-amber-200 cursor-pointer"
             title={t(locale, 'panel.settings.mute')}
           >
             {audioSettings.muted ? (
-              <VolumeX className="w-3.5 h-3.5 text-red-400" />
+              <VolumeX className="w-3 h-3 text-red-400" />
             ) : (
-              <Volume2 className="w-3.5 h-3.5" />
+              <Volume2 className="w-3 h-3" />
             )}
           </button>
           <button
             type="button"
             onClick={() => togglePanel('settings')}
-            className="p-1.5 rounded-lg bg-stone-800/90 hover:bg-amber-600/30 border border-amber-400/35 text-amber-200 cursor-pointer"
+            className="p-1 rounded bg-[#0c2022] hover:bg-[#1e4a4c] border border-[#6ca69c]/50 text-amber-200 cursor-pointer"
             title={t(locale, 'menu.settings')}
           >
-            <Settings className="w-3.5 h-3.5" />
+            <Settings className="w-3 h-3" />
           </button>
         </div>
       </div>
 
-      {/* Interactive Detailed Map Viewport (Click anywhere to ride there!) */}
+      {/* Clickable Detailed Map Viewport */}
       <div
         role="button"
         tabIndex={0}
@@ -91,13 +83,13 @@ export function Minimap({
         style={{
           width: w,
           height: h,
-          backgroundImage: `linear-gradient(rgba(12,10,8,0.28), rgba(12,10,8,0.34)), url('${resolveAssetUrl(data.bgImage)}')`,
+          backgroundImage: `url('${resolveAssetUrl(data.bgImage)}')`,
           backgroundSize: 'cover',
           backgroundPosition: 'center',
         }}
         title={t(locale, 'hud.minimapHint')}
       >
-        {/* Multi-Level Monster Zones overlay */}
+        {/* Multi-Level Monster Zones */}
         {data.zones.map((z, idx) => (
           <div
             key={`z_${idx}`}
@@ -107,16 +99,16 @@ export function Minimap({
               top: z.y * sy,
               width: z.w * sx,
               height: z.h * sy,
-              borderColor: z.isBossZone ? 'rgba(248, 113, 113, 0.7)' : 'rgba(251, 191, 36, 0.35)',
-              backgroundColor: z.isBossZone ? 'rgba(220, 38, 38, 0.12)' : 'rgba(0,0,0,0.06)',
+              borderColor: z.isBossZone ? 'rgba(248, 113, 113, 0.78)' : 'rgba(253, 224, 71, 0.45)',
+              backgroundColor: z.isBossZone ? 'rgba(185, 28, 28, 0.14)' : 'rgba(0,0,0,0.06)',
             }}
           >
             <span
-              className={`text-[8px] sm:text-[9px] font-bold px-1 rounded leading-tight ${
-                z.isBossZone ? 'bg-red-900/85 text-amber-200' : 'bg-stone-950/75 text-amber-100/90'
+              className={`text-[8px] sm:text-[9px] font-extrabold px-1 rounded leading-tight ${
+                z.isBossZone ? 'bg-red-900/90 text-amber-200' : 'bg-[#091c1e]/80 text-emerald-200'
               }`}
             >
-              {z.isBossZone ? `☠ Lv.${z.minLevel}-${z.maxLevel}` : `Lv.${z.minLevel}-${z.maxLevel}`}
+              {z.isBossZone ? `☠Lv.${z.minLevel}-${z.maxLevel}` : `Lv.${z.minLevel}-${z.maxLevel}`}
             </span>
           </div>
         ))}
@@ -126,9 +118,7 @@ export function Minimap({
           <span
             key={`ch_${i}`}
             className={`absolute w-2 h-2 rounded-xs -translate-x-1/2 -translate-y-1/2 border ${
-              c.tier === 'gold'
-                ? 'bg-amber-300 border-amber-700'
-                : 'bg-sky-300 border-sky-800'
+              c.tier === 'gold' ? 'bg-amber-300 border-amber-800' : 'bg-cyan-300 border-cyan-900'
             }`}
             style={{ left: c.x * sx, top: c.y * sy }}
           />
@@ -138,7 +128,7 @@ export function Minimap({
         {data.npcs.map((n, i) => (
           <span
             key={`n_${i}`}
-            className="absolute w-2.5 h-2.5 rounded-full bg-amber-300 ring-1 ring-stone-950 -translate-x-1/2 -translate-y-1/2"
+            className="absolute w-2.5 h-2.5 rounded-full bg-yellow-300 ring-1 ring-stone-950 -translate-x-1/2 -translate-y-1/2"
             style={{ left: n.x * sx, top: n.y * sy }}
             title={t(locale, n.nameKey)}
           />
@@ -169,15 +159,15 @@ export function Minimap({
           />
         )}
 
-        {/* Auto-Path Destination */}
+        {/* Auto-Path Waypoint */}
         {data.autoPathTarget && (
           <span
-            className="absolute w-3.5 h-3.5 rounded-full border-2 border-amber-300 animate-pulse -translate-x-1/2 -translate-y-1/2"
+            className="absolute w-3.5 h-3.5 rounded-full border-2 border-yellow-300 animate-pulse -translate-x-1/2 -translate-y-1/2"
             style={{ left: data.autoPathTarget.x * sx, top: data.autoPathTarget.y * sy }}
           />
         )}
 
-        {/* Directional Player Marker */}
+        {/* Directional Player Arrow */}
         <span
           className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
           style={{
@@ -190,10 +180,40 @@ export function Minimap({
         </span>
       </div>
 
-      {/* Desktop Legend Footer */}
-      {!isMobile && (
-        <div className="px-2 py-1 bg-stone-950/92 border-t border-amber-400/20 text-[10px] text-amber-100/80 text-center">
-          {t(locale, 'hud.minimapLegend')}
+      {/* Classic VLCM Minimap Bottom Bar: Compact on mobile, full 3-tab on desktop */}
+      {isMobile ? (
+        <button
+          type="button"
+          onClick={onOpenWorldMap}
+          className="w-full py-0.5 bg-[#0d2426] border-t border-[#8c7a4b]/70 text-[10px] font-bold text-amber-200 flex items-center justify-center gap-1 cursor-pointer"
+        >
+          <Compass className="w-3 h-3 text-emerald-300" />
+          {t(locale, 'menu.map')}
+        </button>
+      ) : (
+        <div className="grid grid-cols-3 divide-x divide-[#5a8b84]/40 bg-[#0d2426] border-t border-[#8c7a4b]/70 text-[11px] font-bold text-amber-200">
+          <button
+            type="button"
+            onClick={onOpenWorldMap}
+            className="py-1 hover:bg-[#1b4648] flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <Compass className="w-3 h-3 text-emerald-300" />
+            {t(locale, 'menu.map')}
+          </button>
+          <button
+            type="button"
+            onClick={() => togglePanel('dungeon')}
+            className="py-1 hover:bg-[#1b4648] text-center cursor-pointer"
+          >
+            {t(locale, 'menu.dungeon')}
+          </button>
+          <button
+            type="button"
+            onClick={() => togglePanel('story')}
+            className="py-1 hover:bg-[#1b4648] text-center cursor-pointer"
+          >
+            {t(locale, 'menu.story')}
+          </button>
         </div>
       )}
     </div>

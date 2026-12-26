@@ -16,6 +16,7 @@ import type {
   CombatLogEntry,
   DungeonDifficulty,
   DungeonId,
+  GainFeedItem,
   GameEvent,
   GemKind,
   HudSnapshot,
@@ -66,6 +67,7 @@ interface GameStoreState {
   activeBanter: ActiveBanter | null;
   zoneBanner: { zoneNameKey: string; minLevel: number; maxLevel: number } | null;
   combatLog: CombatLogEntry[];
+  gainFeed: GainFeedItem[];
   modeResult: 'tong_kim' | 'loi_dai' | 'dungeon' | null;
   toasts: ToastItem[];
   version: number;
@@ -90,6 +92,9 @@ interface GameStoreState {
   startQuestAutoPath: () => void;
   navigateMinimap: (worldX: number, worldY: number) => void;
   triggerRageOverdrive: () => void;
+  claimOnlineGift: () => void;
+  claimDailyCheckin: () => void;
+  sendChatMessage: (text: string) => void;
   toggleAutoCombat: () => void;
   toggleMount: () => void;
   unlockOrSelectMount: (id: MountId) => void;
@@ -135,6 +140,7 @@ interface GameStoreState {
 let toastSeq = 1;
 let banterSeq = 1;
 let logSeq = 1;
+let gainSeq = 1;
 
 function nowTimeStr(): string {
   const d = new Date();
@@ -175,6 +181,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activeBanter: null,
   zoneBanner: null,
   combatLog: [],
+  gainFeed: [],
   modeResult: null,
   toasts: [],
   version: 0,
@@ -233,11 +240,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       combatLog: [
         {
           id: logSeq++,
+          channel: 'system',
           text: t(get().locale, 'hud.combatLogWelcome'),
           tone: 'gold',
           timeLabel: nowTimeStr(),
         },
+        {
+          id: logSeq++,
+          channel: 'world',
+          text: t(get().locale, 'vlcm.chat.npc1'),
+          tone: 'info',
+          timeLabel: nowTimeStr(),
+        },
+        {
+          id: logSeq++,
+          channel: 'world',
+          text: t(get().locale, 'vlcm.chat.npc2'),
+          tone: 'success',
+          timeLabel: nowTimeStr(),
+        },
       ],
+      gainFeed: [],
       modeResult: null,
       savedPreview: loadFromStorage(),
       version: get().version + 1,
@@ -264,11 +287,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       combatLog: [
         {
           id: logSeq++,
+          channel: 'system',
           text: t(get().locale, 'hud.combatLogWelcome'),
           tone: 'gold',
           timeLabel: nowTimeStr(),
         },
+        {
+          id: logSeq++,
+          channel: 'world',
+          text: t(get().locale, 'vlcm.chat.npc1'),
+          tone: 'info',
+          timeLabel: nowTimeStr(),
+        },
       ],
+      gainFeed: [],
       modeResult: null,
       version: get().version + 1,
     });
@@ -299,6 +331,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (events.length > 0) {
       audioManager.handleGameEvents(events);
       const newLogs: CombatLogEntry[] = [];
+      const newGains: GainFeedItem[] = [];
       for (const ev of events) {
         if (ev.type === 'toast') {
           const translatedParams: Record<string, string | number> = {};
@@ -309,7 +342,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           }
           const msg = t(locale, ev.key, translatedParams);
           pushToast(msg, ev.tone ?? 'info');
-          newLogs.push({ id: logSeq++, text: msg, tone: ev.tone ?? 'info', timeLabel: nowTimeStr() });
+          newLogs.push({ id: logSeq++, channel: 'system', text: msg, tone: ev.tone ?? 'info', timeLabel: nowTimeStr() });
         } else if (ev.type === 'zone_enter') {
           set({
             zoneBanner: {
@@ -320,6 +353,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
           newLogs.push({
             id: logSeq++,
+            channel: 'system',
             text: t(locale, 'hud.zoneEntered', {
               zone: t(locale, ev.zoneNameKey),
               min: ev.minLevel,
@@ -333,11 +367,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           }, 3200);
         } else if (ev.type === 'loot_pickup') {
           const itemLabel = t(locale, ev.labelKey);
-          const text = ev.amount ? `+${ev.amount} ${itemLabel}` : `+ ${itemLabel}`;
+          const text = ev.amount ? `${itemLabel} +${ev.amount}` : `${t(locale, 'vlcm.received')} [${itemLabel}]`;
           newLogs.push({
             id: logSeq++,
+            channel: 'loot',
             text,
             tone: ev.rarity === 'legendary' || ev.rarity === 'epic' ? 'gold' : 'success',
+            timeLabel: nowTimeStr(),
+          });
+          newGains.push({
+            id: gainSeq++,
+            text,
+            tone: ev.amount ? 'currency' : 'item',
+          });
+        } else if (ev.type === 'reaction') {
+          newLogs.push({
+            id: logSeq++,
+            channel: 'combat',
+            text: `✦ ${t(locale, `reaction.${ev.reactionId}.name`)}!`,
+            tone: 'gold',
             timeLabel: nowTimeStr(),
           });
         } else if (ev.type === 'encounter_open') {
@@ -359,6 +407,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
           newLogs.push({
             id: logSeq++,
+            channel: 'world',
             text: `${t(locale, ev.speakerKey)}: "${t(locale, ev.textKey)}"`,
             tone: 'story',
             timeLabel: nowTimeStr(),
@@ -376,17 +425,28 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           set({ modeResult: ev.mode });
           get().saveNow(true);
         } else if (ev.type === 'level_up') {
+          const lvMsg = `★ ${t(locale, 'canvas.levelUp')} Lv.${ev.level}!`;
           newLogs.push({
             id: logSeq++,
-            text: `★ ${t(locale, 'canvas.levelUp')} Lv.${ev.level}!`,
+            channel: 'system',
+            text: lvMsg,
             tone: 'gold',
             timeLabel: nowTimeStr(),
           });
+          newGains.push({ id: gainSeq++, text: lvMsg, tone: 'exp' });
           get().saveNow(true);
         }
       }
       if (newLogs.length > 0) {
-        set((s) => ({ combatLog: [...s.combatLog, ...newLogs].slice(-28) }));
+        set((s) => ({ combatLog: [...s.combatLog, ...newLogs].slice(-36) }));
+      }
+      if (newGains.length > 0) {
+        set((s) => ({ gainFeed: [...s.gainFeed, ...newGains].slice(-5) }));
+        for (const g of newGains) {
+          setTimeout(() => {
+            set((s) => ({ gainFeed: s.gainFeed.filter((x) => x.id !== g.id) }));
+          }, 4200);
+        }
       }
     }
 
@@ -526,6 +586,48 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       audioManager.playEnhance(true);
     }
     get().syncHud(events);
+  },
+
+  claimOnlineGift: () => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.claimOnlineGift(events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  claimDailyCheckin: () => {
+    const sim = get().sim;
+    if (!sim) return;
+    const events: GameEvent[] = [];
+    if (sim.claimDailyCheckin(events)) {
+      audioManager.playEnhance(true);
+      set({ version: get().version + 1 });
+      get().saveNow(true);
+    }
+    get().syncHud(events);
+  },
+
+  sendChatMessage: (text) => {
+    const clean = text.trim();
+    const sim = get().sim;
+    if (!clean || !sim) return;
+    set((s) => ({
+      combatLog: [
+        ...s.combatLog,
+        {
+          id: logSeq++,
+          channel: 'world' as const,
+          text: `[${sim.state.player.name}]: ${clean}`,
+          tone: 'info' as const,
+          timeLabel: nowTimeStr(),
+        },
+      ].slice(-36),
+    }));
   },
 
   toggleAutoCombat: () => {
@@ -990,11 +1092,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       combatLog: [
         {
           id: logSeq++,
+          channel: 'system',
           text: t(get().locale, 'hud.combatLogWelcome'),
           tone: 'gold',
           timeLabel: nowTimeStr(),
         },
+        {
+          id: logSeq++,
+          channel: 'world',
+          text: t(get().locale, 'vlcm.chat.npc1'),
+          tone: 'info',
+          timeLabel: nowTimeStr(),
+        },
       ],
+      gainFeed: [],
       modeResult: null,
     });
   },

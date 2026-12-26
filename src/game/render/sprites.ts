@@ -396,7 +396,8 @@ export function drawEnemySprite(
   ctx: CanvasRenderingContext2D,
   enemy: EnemyEntity,
   time: number,
-  label: string
+  label: string,
+  isTargeted = false
 ): void {
   const elem = ELEMENT_COLORS[enemy.element];
   const r = enemy.radius;
@@ -435,6 +436,19 @@ export function drawEnemySprite(
 
   // 3D Ground Cast Shadow
   draw3DGroundShadow(ctx, r * 1.15, r * 0.42, r * 0.75, strideHop + chargeLift);
+
+  // Classic VLCM Luminous Cyan-Blue Target Lock Ring underfoot!
+  if (isTargeted) {
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.74, r * 1.45, r * 0.56, 0, time * 2.5, time * 2.5 + Math.PI * 1.65);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Boss / Elite / Ally 3D perspective ground sigil
   if (isBoss) {
@@ -539,9 +553,9 @@ export function drawEnemySprite(
     ctx.textAlign = 'center';
     ctx.lineWidth = 3.2;
     ctx.strokeStyle = 'rgba(10, 8, 6, 0.92)';
-    const mobTitle = `Lv.${enemy.level} ${label}`;
+    const mobTitle = `${label} [LV.${enemy.level}]`;
     ctx.strokeText(mobTitle, 0, topY - 6);
-    ctx.fillStyle = enemy.faction === 'ally' ? '#7dd3fc' : isElite ? '#fde047' : '#f5d0c5';
+    ctx.fillStyle = enemy.faction === 'ally' ? '#7dd3fc' : isElite ? '#fde047' : '#86efac';
     ctx.fillText(mobTitle, 0, topY - 6);
   }
 

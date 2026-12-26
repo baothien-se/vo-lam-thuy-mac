@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { audioManager } from './audio/audioManager';
+import { MAPS } from './data/maps';
 import { inputManager } from './game/input/inputManager';
 import { InkRenderer } from './game/render/renderer';
 import { useGameStore } from './store/useGameStore';
@@ -145,8 +146,19 @@ export default function App() {
     if (!sim) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const zoom = rect.width < 640 ? 0.76 : 0.96;
-    const worldX = sim.state.cameraX + (e.clientX - rect.left - rect.width * 0.5) / zoom;
-    const worldY = sim.state.cameraY + (e.clientY - rect.top - rect.height * 0.5) / zoom;
+    const map = MAPS[sim.state.mapId];
+    const halfViewW = (rect.width * 0.5) / zoom;
+    const halfViewH = (rect.height * 0.5) / zoom;
+    const camX =
+      map.width > halfViewW * 2
+        ? Math.max(halfViewW, Math.min(map.width - halfViewW, sim.state.cameraX))
+        : map.width * 0.5;
+    const camY =
+      map.height > halfViewH * 2
+        ? Math.max(halfViewH, Math.min(map.height - halfViewH, sim.state.cameraY))
+        : map.height * 0.5;
+    const worldX = camX + (e.clientX - rect.left - rect.width * 0.5) / zoom;
+    const worldY = camY + (e.clientY - rect.top - rect.height * 0.5) / zoom;
     inputManager.setClickTarget(worldX, worldY);
   };
 
